@@ -24,7 +24,8 @@
 #define WS_SMAP_BOX_PX 129   /* the strategy camera box half width on its nearest row (3.22 columns x ~40 px) */
 
 int g_ws_screen;                   /* this frame's screen draws past its 320 pixels */
-int g_ws_clear_sides;              /* ... and never clears its buffer: the sides are cleared (gpu_hw.c) */
+int g_ws_clear_sides;
+int g_ws_clip_ui;                  /* sprites and lines are cut at the 320 pixels (gpu.c) */              /* ... and never clears its buffer: the sides are cleared (gpu_hw.c) */
 static int s_map_wide;             /* ... and it is a map (strategy / battle): view, camera, pointer widened */
 static unsigned s_rune_seen = 0x80000000u, s_bg_seen = 0x80000000u, s_terr_poly_seen = 0x80000000u;
 static int s_terr_polys;           /* terrain polygons drawn this frame (ws_terrain_poly) */
@@ -101,6 +102,9 @@ void ws_frame(void) {
     /* menu screens on the rune stone background: shown wide, the stone drawn on to the sides (gpu.c);
      * the maps' view rectangle, camera and pointer stay as they are */
     g_ws_screen = s_map_wide || (g_ws_extra && (s_vb - s_rune_seen <= 2 || s_vb - s_bg_seen <= 2));
+    /* a screen whose background covers the wide sides by itself (SELECT RULER, DOMAIN): what else it
+     * draws past the 320 pixels is UI parked off screen (the previous ruler's text box): cut at 320 */
+    g_ws_clip_ui = g_ws_extra && !s_map_wide && s_vb - s_bg_seen <= 2 && s_vb - s_rune_seen > 2;
     /* the world map flown over before a new game ("Forsena, a land of powerful runes..."): overlay 5
      * draws the strategy map's terrain itself (not through 800C3D58 / DivideFT4), the whole mesh,
      * far past the 320 pixels: shown wide as it is */

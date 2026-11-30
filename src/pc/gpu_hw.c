@@ -923,7 +923,7 @@ int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
     int kind = -1;
     if (g_gpu.disp_y == 0 || g_gpu.disp_y == 240) {
         int b = g_gpu.disp_y / 240;
-        if (s_disp_no - s_pic_up[b] <= 4 && s_pic_run[b] >= 8 && s_pic_tex[b]) kind = 0;   /* uploaded */
+        if (s_disp_no - s_pic_up[b] <= 4 && s_pic_run[b] >= 2 && s_pic_tex[b]) kind = 0;   /* uploaded */
         else if (s_disp_no - s_strip_disp <= 3) kind = 1;                                     /* rows */
     }
     if (!show_vram && g_ws_extra > 0 && g_gpu.disp_enabled && g_gpu.disp_x == 0 && g_gpu.disp_w == 320 && g_gpu.disp_h == 240 &&

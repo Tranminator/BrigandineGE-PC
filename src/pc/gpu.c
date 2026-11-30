@@ -13,6 +13,7 @@ int g_gpu_dump;
 extern int g_ws_mask_y;
 void ws_rune_bg(void);   /* widescreen.c */
 void ws_bg_screen(void); /* widescreen.c: a full-screen background was drawn */
+void ws_terrain_poly(void); /* widescreen.c: a strategy map terrain polygon past the 320 pixels was drawn */
 
 /* Wide picture, menu screens on the rune stone background: the game draws it as a 320x240 picture
  * from two raw sprites (256 wide at x 0, 64 wide at x 256). Its lit circle fades to black ~10 px
@@ -361,6 +362,11 @@ void gpu_gp0_packet(const u32 *w, int n) {
                     if (v[i].y > mxy) mxy = v[i].y;
                 }
                 if (mnx <= 0 && mxx >= 320 && mny % 240 == 0 && mxy - mny >= 240) ws_bg_screen();
+            }
+            if (g_ws_extra && quad && tex && (clut >> 6) >= 144 && (clut >> 6) < 160) {
+                int out = 0;
+                for (int i = 0; i < 4; i++) if (v[i].x < 0 || v[i].x > 320) out = 1;
+                if (out) ws_terrain_poly();
             }
             /* ... and on to the right after its last piece (x 256..320, u 0..64): u 64..128 from x 320 */
             if (g_ws_mask_y && quad && tex && v[0].x == 256 && v[0].y % 240 == g_ws_mask_y - 2 && v[3].x == 320 &&

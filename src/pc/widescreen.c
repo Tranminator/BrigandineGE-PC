@@ -24,8 +24,10 @@
 #define WS_SMAP_BOX_PX 129   /* the strategy camera box half width on its nearest row (3.22 columns x ~40 px) */
 
 int g_ws_screen;                   /* this frame's screen draws past its 320 pixels */
+int g_ws_clear_sides;              /* ... and never clears its buffer: the sides are cleared (gpu_hw.c) */
 static int s_map_wide;             /* ... and it is a map (strategy / battle): view, camera, pointer widened */
-static unsigned s_rune_seen = 0x80000000u, s_bg_seen = 0x80000000u;
+static unsigned s_rune_seen = 0x80000000u, s_bg_seen = 0x80000000u, s_terr_poly_seen = 0x80000000u;
+static int s_terr_polys;           /* terrain polygons drawn this frame (ws_terrain_poly) */
 int g_ws_mask_y;                   /* > 0: the wide battle map; its panel starts 2 lines above (gpu.c) */
 
 static const int k_extra[] = { 0, 53, 32 };   /* off, 16:9 (426x240), 16:10 (384x240) */
@@ -99,10 +101,20 @@ void ws_frame(void) {
     /* menu screens on the rune stone background: shown wide, the stone drawn on to the sides (gpu.c);
      * the maps' view rectangle, camera and pointer stay as they are */
     g_ws_screen = s_map_wide || (g_ws_extra && (s_vb - s_rune_seen <= 2 || s_vb - s_bg_seen <= 2));
+    /* the world map flown over before a new game ("Forsena, a land of powerful runes..."): overlay 5
+     * draws the strategy map's terrain itself (not through 800C3D58 / DivideFT4), the whole mesh,
+     * far past the 320 pixels: shown wide as it is */
+    g_ws_clear_sides = g_ws_extra && !s_map_wide && ovl == 5 && s_vb - s_terr_poly_seen <= 2;
+    if (g_ws_clear_sides) g_ws_screen = 1;
+    s_terr_polys = 0;
 }
 
 /* gpu.c: the rune stone menu background (two raw sprites, 256x240 at x 0 and 64x240 at x 256) was drawn */
 void ws_rune_bg(void) { s_rune_seen = s_vb; }
+
+/* gpu.c: a textured quad with a strategy map terrain CLUT (VRAM rows 144..159) that reaches past
+ * the 320 pixels was drawn; enough of them in a frame: the terrain mesh is on screen */
+void ws_terrain_poly(void) { if (++s_terr_polys == 32) s_terr_poly_seen = s_vb; }
 
 /* gpu.c: a background over the whole screen that reaches the wide sides by itself was drawn: an opaque
  * full-screen gradient (DOMAIN) or a coloured fill of the whole buffer (SELECT RULER) */

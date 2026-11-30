@@ -346,6 +346,21 @@ static void flush(void) {
     extern int g_ws_screen;
     if (to_wide && !g_ws_screen) { to_wide = 0; s_wide_stale = 1; }
     if (to_wide) wide_refresh();
+    /* a screen that never clears its buffer (its picture covers the 320 pixels): when drawing moves to
+     * the other buffer, its wide sides are cleared first, or what is drawn there piles up frame on frame */
+    extern int g_ws_clear_sides;
+    static int last_ay0 = -1;
+    if (to_wide && g_ws_clear_sides && s_ay0 != last_ay0) {
+        int E = s_wide_e, S = s_scale;
+        glBindFramebuffer(GL_FRAMEBUFFER, s_wide_fbo);
+        glEnable(GL_SCISSOR_TEST);
+        glClearColor(0, 0, 0, 0);
+        glScissor(0, s_ay0 * S, E * S, 240 * S); glClear(GL_COLOR_BUFFER_BIT);
+        glScissor((WS_BUF_W + E) * S, s_ay0 * S, E * S, 240 * S); glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+    if (to_wide) last_ay0 = s_ay0;
     sync_native();
     bind_target();
     glEnable(GL_SCISSOR_TEST);

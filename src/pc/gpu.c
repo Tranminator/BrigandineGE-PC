@@ -425,6 +425,11 @@ void gpu_gp0_packet(const u32 *w, int n) {
         if (g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && v + hh <= 240 && y % 240 == v &&
             ((x == 0 && ww == 256 && u == 0) || (x == 256 && ww == 64 && u == 0)))
             rune_bg_sides(x, y - v, ww, w[0], raw, semi, u, clut, v, hh);
+        /* a 320x240 picture in that same VRAM slot drawn as thin rows, each moved a few pixels (the
+         * prologue's burning castle, a heat shimmer): its sides are made from the picture (gpu_hw.c) */
+        if (g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && hh <= 16 && u == 0 && y % 240 == v &&
+            ((ww == 256 && x >= -8 && x <= 8) || (ww >= 64 && ww <= 80 && x >= 240 && x <= 264)))
+            hw_pic_strip(x, ww, g_gpu.texpage, clut);
         draw_rect(x, y, ww, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, u, v, clut);
         return;
     }

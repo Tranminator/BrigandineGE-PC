@@ -32,6 +32,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_PACK_ALIGNMENT 0x0D05
 #define GL_TEXTURE0 0x84C0
 #define GL_TEXTURE1 0x84C1
+#define GL_TEXTURE2 0x84C2
 #define GL_VERTEX_SHADER 0x8B31
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_COMPILE_STATUS 0x8B81

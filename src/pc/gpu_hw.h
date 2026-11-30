@@ -28,6 +28,7 @@ void hw_line(HwV a, HwV b, int gouraud, int semi);
  * matching hook after */
 void hw_pre_write(int x, int y, int w, int h);
 void hw_upload(int x, int y, int w, int h);            /* CPU -> VRAM image */
+void hw_pic_strip(int x, int w, u32 tpage, u32 clut);  /* a row of a 320x240 VRAM picture was drawn */
 void hw_fill(int x, int y, int w, int h, u16 color);   /* GP0 02 / ClearImage */
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h);   /* VRAM -> VRAM */
 

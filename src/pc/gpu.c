@@ -13,6 +13,20 @@ int g_gpu_dump;
 extern int g_ws_mask_y;
 void ws_rune_bg(void);   /* widescreen.c */
 void ws_bg_screen(void); /* widescreen.c: a full-screen background was drawn */
+/* cut a line to x 0..319 (colours follow); 0: nothing left */
+static int ws_clip_line(HwV *a, HwV *b) {
+    if (a->x > b->x) { HwV t = *a; *a = *b; *b = t; }
+    if (b->x < 0 || a->x > 319) return 0;
+    int dx = b->x - a->x;
+    if (dx == 0) return 1;
+    HwV A = *a, B = *b;
+    if (A.x < 0) { int t = -A.x; a->x = 0; a->y = A.y + (B.y - A.y) * t / dx;
+                   a->r = A.r + (B.r - A.r) * t / dx; a->g = A.g + (B.g - A.g) * t / dx; a->b = A.b + (B.b - A.b) * t / dx; }
+    if (B.x > 319) { int t = B.x - 319; b->x = 319; b->y = B.y - (B.y - A.y) * t / dx;
+                     b->r = B.r - (B.r - A.r) * t / dx; b->g = B.g - (B.g - A.g) * t / dx; b->b = B.b - (B.b - A.b) * t / dx; }
+    return 1;
+}
+void ws_terrain_poly(void); /* widescreen.c: a strategy map terrain polygon past the 320 pixels was drawn */
 
 /* Wide picture, menu screens on the rune stone background: the game draws it as a 320x240 picture
  * from two raw sprites (256 wide at x 0, 64 wide at x 256). Its lit circle fades to black ~10 px
@@ -362,6 +376,11 @@ void gpu_gp0_packet(const u32 *w, int n) {
                 }
                 if (mnx <= 0 && mxx >= 320 && mny % 240 == 0 && mxy - mny >= 240) ws_bg_screen();
             }
+            if (g_ws_extra && quad && tex && (clut >> 6) >= 144 && (clut >> 6) < 160) {
+                int out = 0;
+                for (int i = 0; i < 4; i++) if (v[i].x < 0 || v[i].x > 320) out = 1;
+                if (out) ws_terrain_poly();
+            }
             /* ... and on to the right after its last piece (x 256..320, u 0..64): u 64..128 from x 320 */
             if (g_ws_mask_y && quad && tex && v[0].x == 256 && v[0].y % 240 == g_ws_mask_y - 2 && v[3].x == 320 &&
                 v[3].y == v[0].y + 48 && v[0].u == 0 && v[1].u == 64)
@@ -389,7 +408,8 @@ void gpu_gp0_packet(const u32 *w, int n) {
             if (!first) {
                 if (g_hw_on) {
                     HwV ha = { prev.x, prev.y, prev.r, prev.g, prev.b, 0, 0 }, hb = { cur.x, cur.y, cur.r, cur.g, cur.b, 0, 0 };
-                    hw_line(ha, hb, gour, semi);
+                    extern int g_ws_clip_ui;
+                    if (!g_ws_clip_ui || ws_clip_line(&ha, &hb)) hw_line(ha, hb, gour, semi);
                 }
                 draw_line(prev, cur, gour, semi);
             }
@@ -409,7 +429,15 @@ void gpu_gp0_packet(const u32 *w, int n) {
         else if (sz == 1) ww = hh = 1;
         else if (sz == 2) ww = hh = 8;
         else ww = hh = 16;
-        hw_rect(x, y, ww, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, u, v, clut);
+        {   /* screens with UI parked past the 320 pixels: cut there, as at 4:3 */
+            extern int g_ws_clip_ui;
+            int hx = x, hw = ww, hu = u;
+            if (g_hw_on && g_ws_clip_ui) {
+                if (hx < 0) { hu = g_gpu.flip_x ? hu + hx : hu - hx; hw += hx; hx = 0; }
+                if (hx + hw > 320) hw = 320 - hx;
+            }
+            if (hw > 0) hw_rect(hx, y, hw, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, hu, v, clut);
+        }
         /* wide battle map: the panel's stone background (128x48 tiles from x 0, in either display buffer)
          * goes on to the left */
         if (g_hw_on && g_ws_mask_y && tex && x == 0 && y % 240 == g_ws_mask_y - 2 && ww == 128 && hh == 48 && u == 0) {
@@ -419,6 +447,11 @@ void gpu_gp0_packet(const u32 *w, int n) {
         if (g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && v + hh <= 240 && y % 240 == v &&
             ((x == 0 && ww == 256 && u == 0) || (x == 256 && ww == 64 && u == 0)))
             rune_bg_sides(x, y - v, ww, w[0], raw, semi, u, clut, v, hh);
+        /* a 320x240 picture in that same VRAM slot drawn as thin rows, each moved a few pixels (the
+         * prologue's burning castle, a heat shimmer): its sides are made from the picture (gpu_hw.c) */
+        if (g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && hh <= 16 && u == 0 && y % 240 == v &&
+            ((ww == 256 && x >= -8 && x <= 8) || (ww >= 64 && ww <= 80 && x >= 240 && x <= 264)))
+            hw_pic_strip(x, ww, g_gpu.texpage, clut);
         draw_rect(x, y, ww, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, u, v, clut);
         return;
     }

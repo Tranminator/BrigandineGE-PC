@@ -169,6 +169,13 @@ static const char FS_SIDE[] =
     "    o = vec4(texelFetch(u_src, ivec2(u_area.x * S, u_area.y * S) + ivec2(gl_FragCoord.xy) - ivec2(u_area.z * S, 0), 0).rgb, 1.0);\n"
     "    return;\n"
     "  }\n"
+    "  float f = 1.0;\n"                               /* fades are drawn over the picture too: the shown */
+    "  { float a = 0.0, b = 0.0;\n"                    /* / bare brightness on the upper half (no text box */
+    "    for (int j = 0; j < 4; j++) for (int i = 0; i < 8; i++) {\n"   /* or portraits there) */
+    "      ivec2 q = ivec2(20 + i * 40, 8 + j * 30);\n"
+    "      a += dot(texelFetch(u_src, (u_area.xy + q) * S + S / 2, 0).rgb, vec3(1.0));\n"
+    "      b += dot(texelFetch(u_pic, q, 0).rgb, vec3(1.0)); }\n"
+    "    if (b > 0.5) f = clamp(a / b, 0.0, 1.5); }\n"
     "  float d = x < 0.0 ? -x : x - 320.0;\n"          /* native pixels out from the picture's edge */
     "  float sx = x < 0.0 ? d : 319.0 - d;\n"          /* mirrored about the edge */
     "  float r = 4.0 + d * 0.6;\n"                     /* blur radius, wider further out */
@@ -177,7 +184,7 @@ static const char FS_SIDE[] =
     "    c += at(sx + float(i) * r / 4.0, y + float(j) * r / 4.0);\n"
     "  c /= 81.0;\n"
     "  float t = clamp(d / E, 0.0, 1.0);\n"
-    "  o = vec4(c * mix(0.8, 0.25, sqrt(t)), 1.0);\n"
+    "  o = vec4(c * f * mix(0.8, 0.25, sqrt(t)), 1.0);\n"
     "}\n";
 static GLuint s_side_prog; static GLint us_src, us_pic, us_area;
 /* per display buffer: the event picture as the game uploaded it (native 320x240), before the text box

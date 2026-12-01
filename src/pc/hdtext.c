@@ -250,7 +250,8 @@ static void reg_add(int x, int y, int w, int h, u64 img, u32 u) {
 static const int QD[4][2] = { {1,1},{-1,1},{1,-1},{-1,-1} };
 struct GFont {
     int w, h;
-    double cnt[16], inter[16][NRULE], uni[16][NRULE];
+    double cnt[16];
+    float inter[16][16][NRULE], uni[16][16][NRULE];   /* [fill][colour][rule]: each colour against each possible fill */
     float em_s[2][64], bl_s[2][64]; int em_n[2], bl_n[2], em_tall[2];
     float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
     float wf_s[64]; int wf_n;    /* width samples: the game's letter width per em unit of the HD letter */
@@ -278,48 +279,58 @@ static int s_ixs = 24;   /* row stride of the cell being looked at (24 for glyph
 #define IX(j, i) idx[(j) * s_ixs + (i)]
 #define IN(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W)
 
-/* colour statistics of one cell into its font:
- *   shadow   - the rest of the glyph moved by (dx, dy), where the glyph is not (drop shadow)
- *   edge     - the glyph's pixels with no glyph pixel at (-dx, -dy) (lit / dark side of strokes)
- *   outline  - around the other colours on every side */
+/* colour statistics of one cell into its font, for every possible fill colour F (the letter):
+ *   edge     - the letter's pixels (F and this colour) with none at (-dx, -dy) and fill at (dx, dy)
+ *              (lit / dark side of strokes)
+ *   shadow   - the fill moved by (dx, dy), where the fill is not (drop shadow)
+ *   outline  - around the fill on every side
+ *   quadrant - the fill moved right, down and both (or into another quadrant) */
 static void font_learn_colours(GFont *f, const u8 *idx, int W, int h) {
     int cnt[16] = {0};
     for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (IX(j, i)) cnt[IX(j, i)]++;
-    for (int c = 1; c < 16; c++) {
-        if (!cnt[c]) continue;
-        f->cnt[c] += cnt[c];
-        for (int d = 0; d < 8; d++) {
-            int dx = GD[d][0], dy = GD[d][1], inter[2] = {0, 0}, uni[2] = {0, 0};
-            for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
-                int isc = IX(j, i) == c;
-                int e = IX(j, i) && !(IN(j - dy, i - dx) && IX(j - dy, i - dx));
-                int o = IN(j - dy, i - dx) && IX(j - dy, i - dx) && IX(j - dy, i - dx) != c && !(IX(j, i) && IX(j, i) != c);
-                inter[0] += isc && e; uni[0] += isc || e;
-                inter[1] += isc && o; uni[1] += isc || o;
+    for (int c = 1; c < 16; c++) f->cnt[c] += cnt[c];
+    #define FL(j, i) (IN(j, i) && IX(j, i) == F)
+    for (int F = 1; F < 16; F++) {
+        if (!f->cnt[F]) continue;   /* a colour never seen is no fill */
+        for (int c = 1; c < 16; c++) {
+            if (c == F || !cnt[c]) continue;
+            if (!cnt[F]) {   /* no fill in this cell: nothing of c explained */
+                for (int r = 0; r < NRULE; r++) f->uni[F][c][r] += cnt[c];
+                continue;
             }
-            f->inter[c][d] += inter[0]; f->uni[c][d] += uni[0];
-            f->inter[c][8 + d] += inter[1]; f->uni[c][8 + d] += uni[1];
-        }
-        int in = 0, un = 0;
-        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
-            int isc = IX(j, i) == c, near = 0;
-            if (!(IX(j, i) && IX(j, i) != c))
-                for (int d = 0; d < 8 && !near; d++) { int jj = j + GD[d][1], ii = i + GD[d][0]; near = IN(jj, ii) && IX(jj, ii) && IX(jj, ii) != c; }
-            in += isc && near; un += isc || near;
-        }
-        f->inter[c][16] += in; f->uni[c][16] += un;
-        for (int q = 0; q < 4; q++) {   /* a shadow cast right and below (or into another quadrant) */
-            int sx = QD[q][0], sy = QD[q][1], qi = 0, qu = 0;
-            #define OG(j, i) (IN(j, i) && IX(j, i) && IX(j, i) != c)
-            for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
-                int isc = IX(j, i) == c;
-                int o = !OG(j, i) && (OG(j, i - sx) || OG(j - sy, i) || OG(j - sy, i - sx));
-                qi += isc && o; qu += isc || o;
+            #define LT(j, i) (IN(j, i) && (IX(j, i) == F || IX(j, i) == c))
+            for (int d = 0; d < 8; d++) {
+                int dx = GD[d][0], dy = GD[d][1], inter[2] = {0, 0}, uni[2] = {0, 0};
+                for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+                    int isc = IX(j, i) == c;
+                    int e = LT(j, i) && !LT(j - dy, i - dx) && FL(j + dy, i + dx);
+                    int o = FL(j - dy, i - dx) && !FL(j, i);
+                    inter[0] += isc && e; uni[0] += isc || e;
+                    inter[1] += isc && o; uni[1] += isc || o;
+                }
+                f->inter[F][c][d] += inter[0]; f->uni[F][c][d] += uni[0];
+                f->inter[F][c][8 + d] += inter[1]; f->uni[F][c][8 + d] += uni[1];
             }
-            #undef OG
-            f->inter[c][17 + q] += qi; f->uni[c][17 + q] += qu;
+            #undef LT
+            int in = 0, un = 0;
+            for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+                int isc = IX(j, i) == c, near = 0;
+                if (!FL(j, i)) for (int d = 0; d < 8 && !near; d++) near = FL(j + GD[d][1], i + GD[d][0]);
+                in += isc && near; un += isc || near;
+            }
+            f->inter[F][c][16] += in; f->uni[F][c][16] += un;
+            for (int q = 0; q < 4; q++) {
+                int sx = QD[q][0], sy = QD[q][1], qi = 0, qu = 0;
+                for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+                    int isc = IX(j, i) == c;
+                    int o = !FL(j, i) && (FL(j, i - sx) || FL(j - sy, i) || FL(j - sy, i - sx));
+                    qi += isc && o; qu += isc || o;
+                }
+                f->inter[F][c][17 + q] += qi; f->uni[F][c][17 + q] += qu;
+            }
         }
     }
+    #undef FL
 }
 
 /* the font's rules: the fill is the colour that leaves the others best explained (a drop shadow counts
@@ -328,45 +339,49 @@ static void font_learn_colours(GFont *f, const u8 *idx, int W, int h) {
 /* is colour c an outline (around the letters on every side) rather than a drop shadow cast to the
  * right and below (which also touches the letters on two sides: "around" fits it nearly as well)?
  * An outline's copy-of-the-glyph statistics are about even for opposite directions. */
-static int is_ring(const GFont *f, int c) {
+static int is_ring(const GFont *f, int F, int c) {
     static const int OPP[4][2] = { {0, 3}, {1, 4}, {2, 5}, {6, 7} };   /* GD pairs: (1,0)/(-1,0), (0,1)/(0,-1), ... */
     for (int k = 0; k < 2; k++) {
-        double a = f->inter[c][8 + OPP[k][0]], b = f->inter[c][8 + OPP[k][1]];
+        double a = f->inter[F][c][8 + OPP[k][0]], b = f->inter[F][c][8 + OPP[k][1]];
         double lo = a < b ? a : b, hi = a < b ? b : a;
         if (hi > 0 && lo * 2.5 < hi) return 0;
     }
     return 1;
 }
+static double rule_iou(const GFont *f, int F, int c, int r) {
+    double iou = f->uni[F][c][r] > 0 ? f->inter[F][c][r] / f->uni[F][c][r] : 0;
+    return r >= 8 ? iou * (r == 16 ? 1.2 : 1.15) : iou;
+}
 static int font_rules(const GFont *f, int *interior, int kind[16], int kdx[16], int kdy[16]) {
+    /* the fill: the colour that best explains the others (as its edges, shadow, outline), weighted
+     * by how many pixels each has (a few odd pixels say little) */
     double bscore = -1; *interior = 0;
     for (int F = 1; F < 16; F++) {
         if (!(f->cnt[F] > 0)) continue;
-        double sc = 0;
+        double sc = 0, n = 0;
         for (int c = 1; c < 16; c++) {
             if (c == F || !(f->cnt[c] > 0)) continue;
             double bi = 0;
-            int ring = is_ring(f, c);
+            int ring = is_ring(f, F, c);
             for (int r = 0; r < NRULE; r++) {
                 if (r == 16 && !ring) continue;
-                double iou = f->uni[c][r] > 0 ? f->inter[c][r] / f->uni[c][r] : 0;
-                if (r >= 8) iou *= r == 16 ? 1.2 : 1.15;
+                double iou = rule_iou(f, F, c, r);
                 if (iou > bi) bi = iou;
             }
-            sc += bi * f->cnt[c];
+            sc += bi * f->cnt[c]; n += f->cnt[c];
         }
-        sc /= f->cnt[F] + 1;
-        if (sc > bscore || (sc == bscore && f->cnt[F] > f->cnt[*interior])) { bscore = sc; *interior = F; }
+        sc = n > 0 ? sc / n : 1;
+        if (sc > bscore + 1e-9 || (fabs(sc - bscore) <= 1e-9 && f->cnt[F] > f->cnt[*interior])) { bscore = sc; *interior = F; }
     }
     int sig = *interior;
     for (int c = 1; c < 16; c++) {
         kind[c] = 0; kdx[c] = kdy[c] = 0;
         if (!(f->cnt[c] > 0) || c == *interior) continue;
         double best = 0.3; int br = -1;
-        int ring = is_ring(f, c);
+        int ring = is_ring(f, *interior, c);
         for (int r = 0; r < NRULE; r++) {
             if (r == 16 && !ring) continue;
-            double iou = f->uni[c][r] > 0 ? f->inter[c][r] / f->uni[c][r] : 0;
-            if (r >= 8) iou *= r == 16 ? 1.2 : 1.15;
+            double iou = rule_iou(f, *interior, c, r);
             if (iou > best) { best = iou; br = r; }
         }
         if (br == 16) kind[c] = 3;

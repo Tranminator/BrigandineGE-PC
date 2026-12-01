@@ -221,58 +221,63 @@ extern "C" void kanji_selftest(void) {
 
 // ------------------------------------------------------------------ HD text
 // A smooth font for the HD renderer (hdtext.c), which redraws the game's glyph cells and font sheets
-// with it at the internal resolution. Bundled (SIL OFL, Google Fonts): PT Sans Narrow Bold for Latin
-// (narrow enough for the game's 8-pixel letters), M PLUS 1p for the rest.
-static stbtt_fontinfo s_hd_font, s_hd_font2, s_hd_font3;   // + the main font's regular weight (thin fonts)
-static int s_hd_has3;
-//   // Latin (narrow, fits the game's 8-pixel letters), fallback
-static unsigned char *s_hd_ttf;
-static int s_hd_state, s_hd_has2;   // 0 untried, 1 ok, -1 none
-static const char *HD_FONTS[] = {
-    "assets/fonts/PT_Sans-Narrow-Web-Bold.ttf",
-    "assets/fonts/MPLUS1p-Medium.ttf",
-    "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
-    "C:\\Windows\\Fonts\\YuGothM.ttc",
-    "C:\\Windows\\Fonts\\segoeui.ttf",
+// with it at the internal resolution. Bundled (SIL OFL): a Latin family in two weights (bold for the
+// game's bold fonts, regular for its thin ones), chosen in the settings, and M PLUS 1p for the rest.
+static const struct { const char *name, *bold, *regular; float min_width; } HD_FAMILIES[] = {
+    // min_width: how far the family may be narrowed to fit the game's letters (a narrow family not at all)
+    { "PT Sans Narrow", "assets/fonts/PT_Sans-Narrow-Web-Bold.ttf", "assets/fonts/PT_Sans-Narrow-Web-Regular.ttf", 0.97f },
+    { "Noto Sans",      "assets/fonts/NotoSans-Bold.ttf",           "assets/fonts/NotoSans-Regular.ttf",           0.80f },
+    { "Inter",          "assets/fonts/Inter-Bold.ttf",              "assets/fonts/Inter-Regular.ttf",              0.80f },
 };
-static bool hd_try(const char *path) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-    unsigned char *b = (unsigned char *)malloc((size_t)n);
-    if (fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return false; }
-    fclose(f);
-    if (!stbtt_InitFont(&s_hd_font, b, stbtt_GetFontOffsetForIndex(b, 0))) { free(b); return false; }
-    s_hd_ttf = b; s_hd_state = 1;
-    rt_log("[kanji] HD text font: %s", path);
-    return true;
+#define HD_NFAM ((int)(sizeof HD_FAMILIES / sizeof HD_FAMILIES[0]))
+static struct { int state; stbtt_fontinfo bold, regular; int has_regular; } s_fam[HD_NFAM];   // state: 0 untried, 1 ok, -1 none
+static stbtt_fontinfo s_hd_font, s_hd_font2, s_hd_font3;   // the family's bold, the fallback, the family's regular
+static int s_hd_has3, s_hd_family;
+static int s_hd_state, s_hd_has2;   // 0 untried, 1 ok, -1 none
+static bool hd_open(const char *rel, stbtt_fontinfo *out) {
+    char path[1024];
+    const char *base = SDL_GetBasePath();
+    const char *tries[2] = { NULL, rel };
+    if (base && rel[0] != '/' && rel[1] != ':') { snprintf(path, sizeof path, "%s%s", base, rel); tries[0] = path; }
+    bool ok = false;
+    for (const char *p : tries) {
+        if (!p || ok) continue;
+        FILE *f = fopen(p, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+        unsigned char *b = (unsigned char *)malloc((size_t)n);
+        bool rd = fread(b, 1, (size_t)n, f) == (size_t)n;
+        fclose(f);
+        if (rd && stbtt_InitFont(out, b, stbtt_GetFontOffsetForIndex(b, 0))) { ok = true; rt_log("[kanji] HD text font: %s", p); }
+        else free(b);   // (fonts that load stay loaded: switching families keeps them)
+    }
+    if (base) SDL_free((void *)base);
+    return ok;
 }
 static void hd_load(void) {
     s_hd_state = -1;
-    const char *force = getenv("BRIG_HD_FONT");
-    if (force && hd_try(force)) return;
-    char path[1024];
-    const char *base = SDL_GetBasePath();
-    for (const char *p : HD_FONTS) {
-        if (base && p[0] != '/' && p[1] != ':') {
-            snprintf(path, sizeof path, "%s%s", base, p);
-            if (hd_try(path)) break;
-        }
-        if (hd_try(p)) break;
+    if (!s_hd_has2) s_hd_has2 = hd_open("assets/fonts/MPLUS1p-Medium.ttf", &s_hd_font2) ? 1 : -1;
+    int f = s_hd_family;
+    if (!s_fam[f].state) {
+        const char *force = f == 0 ? getenv("BRIG_HD_FONT") : NULL;
+        s_fam[f].state = (force && hd_open(force, &s_fam[f].bold)) || hd_open(HD_FAMILIES[f].bold, &s_fam[f].bold) ? 1 : -1;
+        if (s_fam[f].state == 1) s_fam[f].has_regular = hd_open(HD_FAMILIES[f].regular, &s_fam[f].regular);
     }
-    if (s_hd_state == 1) {   /* the second bundled font: for characters the first has not */
-        stbtt_fontinfo first = s_hd_font;
-        int st = s_hd_state; unsigned char *t = s_hd_ttf;
-        s_hd_state = 0;
-        snprintf(path, sizeof path, "%s%s", base ? base : "", "assets/fonts/MPLUS1p-Medium.ttf");
-        if (hd_try(path) || hd_try("assets/fonts/MPLUS1p-Medium.ttf")) { s_hd_font2 = s_hd_font; s_hd_has2 = 1; }
-        s_hd_state = 0;   /* the regular weight of the Latin font, for the game's thin fonts */
-        snprintf(path, sizeof path, "%s%s", base ? base : "", "assets/fonts/PT_Sans-Narrow-Web-Regular.ttf");
-        if (hd_try(path) || hd_try("assets/fonts/PT_Sans-Narrow-Web-Regular.ttf")) { s_hd_font3 = s_hd_font; s_hd_has3 = 1; }
-        s_hd_font = first; s_hd_state = st; s_hd_ttf = t;
+    if (s_fam[f].state == 1) {
+        s_hd_font = s_fam[f].bold; s_hd_font3 = s_fam[f].regular; s_hd_has3 = s_fam[f].has_regular; s_hd_state = 1;
+    } else if (s_hd_has2 == 1) {   // no Latin family: the fallback for everything
+        s_hd_font = s_hd_font2; s_hd_has3 = 0; s_hd_state = 1;
     }
-    if (base) SDL_free((void *)base);
 }
+// the Latin family (settings): 1 = changed (what was drawn with the old one must be made again)
+extern "C" int kanji_hd_set_family(int f) {
+    if (f < 0 || f >= HD_NFAM) f = 0;
+    if (f == s_hd_family) return 0;
+    s_hd_family = f; s_hd_state = 0;
+    return 1;
+}
+extern "C" const char *kanji_hd_family_name(int f) { return f >= 0 && f < HD_NFAM ? HD_FAMILIES[f].name : NULL; }
+extern "C" float kanji_hd_min_width(void) { return HD_FAMILIES[s_hd_family].min_width; }
 
 extern "C" unsigned kanji_sjis_unicode(unsigned sjis) { return sjis_to_unicode(sjis & 0xFFFF); }
 
@@ -285,7 +290,7 @@ static stbtt_fontinfo *hd_pick(unsigned *u, int *gi, int *font, int light = 0) {
     if (*u == 0x3000) *u = ' ';
     stbtt_fontinfo *fi = &s_hd_font; *font = 1;
     *gi = stbtt_FindGlyphIndex(fi, (int)*u);
-    if (!*gi && s_hd_has2) { fi = &s_hd_font2; *font = 2; *gi = stbtt_FindGlyphIndex(fi, (int)*u); }
+    if (!*gi && s_hd_has2 == 1) { fi = &s_hd_font2; *font = 2; *gi = stbtt_FindGlyphIndex(fi, (int)*u); }
     if (*gi && *font == 1 && light && s_hd_has3) {
         int g3 = stbtt_FindGlyphIndex(&s_hd_font3, (int)*u);
         if (g3) { fi = &s_hd_font3; *gi = g3; }

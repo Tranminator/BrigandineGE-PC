@@ -133,7 +133,10 @@ Debug env vars: `BRIG_TRACE=1` (per-second GPU stats), `BRIG_GPUTIME=1` (per-sec
   of the dot font. Characters the font does not have, or that the English patch draws in place of
   others, keep the game's pixels. Layout, colours, outlines, shadows and fades stay the game's own: the redrawn letters keep
   the game's palette indices, and every font gets one letter size, baseline, width and weight learnt
-  from its own glyphs. Sprites, portraits and maps keep their original pixels.
+  from its own glyphs (the size the game's letters have, fitted so ascenders and descenders stay
+  whole). The font is chosen under F2 > Graphics > HD text font (`hd_font=` in settings.cfg):
+  PT Sans Narrow (default; narrow like the game's letters), Noto Sans or Inter. Sprites, portraits
+  and maps keep their original pixels.
 - When the picture is rendered larger than the window (8x in a small window), it is scaled down with
   an area filter, so text and edges stay smooth at any window size.
 
@@ -195,6 +198,10 @@ between this port and emulators.
   © ParaType, SIL Open Font License 1.1 (`assets/fonts/OFL-PTSansNarrow.txt`), and
   `assets/fonts/MPLUS1p-Medium.ttf` — M PLUS 1p, © The M+ Project Authors, SIL Open Font License 1.1
   (`assets/fonts/OFL-MPLUS1p.txt`). Used for HD text.
+- `assets/fonts/NotoSans-Bold.ttf`, `NotoSans-Regular.ttf` — Noto Sans, © The Noto Project Authors,
+  SIL Open Font License 1.1 (`assets/fonts/OFL-NotoSans.txt`), and `assets/fonts/Inter-Bold.ttf`,
+  `Inter-Regular.ttf` — Inter, © The Inter Project Authors, SIL Open Font License 1.1
+  (`assets/fonts/OFL-Inter.txt`). Optional HD text fonts.
 - Dear ImGui (MIT) is fetched by CMake at build time.
 
 ## License

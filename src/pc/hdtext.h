@@ -15,6 +15,7 @@ extern "C" {
 #endif
 
 void ht_configure(int on);                           /* setting: HD text on / off */
+void ht_set_font(int family);                        /* HD font family: 0 PT Sans Narrow, 1 Noto Sans, 2 Inter */
 void ht_set_scale(int scale);                        /* renderer scale: HD cells are made at this size */
 void ht_on_upload(int x, int y, int w, int h);       /* after g_vram was written by a CPU upload */
 void ht_on_write(int x, int y, int w, int h);        /* any other VRAM write (draw, fill, copy dest) */
@@ -24,7 +25,8 @@ void ht_on_reset(void);                              /* VRAM replaced wholesale 
 int  ht_lookup(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]);
 unsigned ht_atlas(void);                             /* GL_R8 texture of HD cells (palette indices) */
 void ht_gl_reset(void);                              /* GL objects are being destroyed */
-void ht_stats(char *buf, int n);                     /* one line for the settings window */
+void ht_stats(char *buf, int n);
+const char *kanji_hd_family_name(int f);             /* kanji.cpp: font family names, NULL past the last */                     /* one line for the settings window */
 
 #ifdef __cplusplus
 }

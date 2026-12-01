@@ -180,6 +180,14 @@ static void tab_graphics(void) {
         ImGui::BeginDisabled(cur_s < 2);
         bool ht = g_settings.hd_text != 0;
         if (ImGui::Checkbox("HD text", &ht)) { g_settings.hd_text = ht; settings_apply(); }
+        ImGui::BeginDisabled(!ht);
+        const char *fn = kanji_hd_family_name(g_settings.hd_font);
+        if (ImGui::BeginCombo("HD text font", fn ? fn : "?")) {
+            for (int i = 0; kanji_hd_family_name(i); i++)
+                if (ImGui::Selectable(kanji_hd_family_name(i), i == g_settings.hd_font)) { g_settings.hd_font = i; settings_apply(); }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         char st[160]; ht_stats(st, sizeof st);
         char msg[400];

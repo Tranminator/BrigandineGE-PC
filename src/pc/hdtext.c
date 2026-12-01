@@ -18,6 +18,9 @@ int kanji_hd_box(unsigned u, float box[4]);
 void kanji_hd_vext(float *asc, float *desc, int caps);
 int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w, int light, unsigned char *out);
 float kanji_hd_adv(unsigned u);
+int kanji_hd_set_family(int f);
+float kanji_hd_min_width(void);
+static unsigned s_fam_gen;   /* bumped when the Latin family changes */
 
 static int s_on = 1;
 static int s_K = 8;                 /* HD pixels per texel = the renderer's scale */
@@ -241,9 +244,13 @@ static void reg_add(int x, int y, int w, int h, u64 img, u32 u) {
  *    medians over the glyphs seen, so every letter of a line has the same size and sits on the same
  *    line (each glyph fitted into its own ink box made a 'g' big and low, an 'a' as tall as an 'A').
  * Glyphs drawn before these settle are redrawn when they change. */
+/* colour rules: 0-7 edge (direction GD[r]), 8-15 drop shadow (GD[r - 8]), 16 outline,
+ * 17-20 drop shadow cast both ways into a quadrant (right and below...: QD[r - 17]) */
+#define NRULE 21
+static const int QD[4][2] = { {1,1},{-1,1},{1,-1},{-1,-1} };
 struct GFont {
     int w, h;
-    double cnt[16], inter[16][17], uni[16][17];
+    double cnt[16], inter[16][NRULE], uni[16][NRULE];
     float em_s[2][64], bl_s[2][64]; int em_n[2], bl_n[2], em_tall[2];
     float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
     float wf_s[64]; int wf_n;    /* width samples: the game's letter width per em unit of the HD letter */
@@ -301,12 +308,35 @@ static void font_learn_colours(GFont *f, const u8 *idx, int W, int h) {
             in += isc && near; un += isc || near;
         }
         f->inter[c][16] += in; f->uni[c][16] += un;
+        for (int q = 0; q < 4; q++) {   /* a shadow cast right and below (or into another quadrant) */
+            int sx = QD[q][0], sy = QD[q][1], qi = 0, qu = 0;
+            #define OG(j, i) (IN(j, i) && IX(j, i) && IX(j, i) != c)
+            for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+                int isc = IX(j, i) == c;
+                int o = !OG(j, i) && (OG(j, i - sx) || OG(j - sy, i) || OG(j - sy, i - sx));
+                qi += isc && o; qu += isc || o;
+            }
+            #undef OG
+            f->inter[c][17 + q] += qi; f->uni[c][17 + q] += qu;
+        }
     }
 }
 
 /* the font's rules: the fill is the colour that leaves the others best explained (a drop shadow counts
  * a bit more than an edge: a thin white stroke is all "edge", yet it is the letter, its grey copy the
  * shadow); every other colour takes the rule that fits it best. Returns a signature of the rules. */
+/* is colour c an outline (around the letters on every side) rather than a drop shadow cast to the
+ * right and below (which also touches the letters on two sides: "around" fits it nearly as well)?
+ * An outline's copy-of-the-glyph statistics are about even for opposite directions. */
+static int is_ring(const GFont *f, int c) {
+    static const int OPP[4][2] = { {0, 3}, {1, 4}, {2, 5}, {6, 7} };   /* GD pairs: (1,0)/(-1,0), (0,1)/(0,-1), ... */
+    for (int k = 0; k < 2; k++) {
+        double a = f->inter[c][8 + OPP[k][0]], b = f->inter[c][8 + OPP[k][1]];
+        double lo = a < b ? a : b, hi = a < b ? b : a;
+        if (hi > 0 && lo * 2.5 < hi) return 0;
+    }
+    return 1;
+}
 static int font_rules(const GFont *f, int *interior, int kind[16], int kdx[16], int kdy[16]) {
     double bscore = -1; *interior = 0;
     for (int F = 1; F < 16; F++) {
@@ -315,7 +345,9 @@ static int font_rules(const GFont *f, int *interior, int kind[16], int kdx[16], 
         for (int c = 1; c < 16; c++) {
             if (c == F || !(f->cnt[c] > 0)) continue;
             double bi = 0;
-            for (int r = 0; r < 17; r++) {
+            int ring = is_ring(f, c);
+            for (int r = 0; r < NRULE; r++) {
+                if (r == 16 && !ring) continue;
                 double iou = f->uni[c][r] > 0 ? f->inter[c][r] / f->uni[c][r] : 0;
                 if (r >= 8) iou *= r == 16 ? 1.2 : 1.15;
                 if (iou > bi) bi = iou;
@@ -330,12 +362,15 @@ static int font_rules(const GFont *f, int *interior, int kind[16], int kdx[16], 
         kind[c] = 0; kdx[c] = kdy[c] = 0;
         if (!(f->cnt[c] > 0) || c == *interior) continue;
         double best = 0.3; int br = -1;
-        for (int r = 0; r < 17; r++) {
+        int ring = is_ring(f, c);
+        for (int r = 0; r < NRULE; r++) {
+            if (r == 16 && !ring) continue;
             double iou = f->uni[c][r] > 0 ? f->inter[c][r] / f->uni[c][r] : 0;
             if (r >= 8) iou *= r == 16 ? 1.2 : 1.15;
             if (iou > best) { best = iou; br = r; }
         }
         if (br == 16) kind[c] = 3;
+        else if (br >= 17) { kind[c] = 4; kdx[c] = QD[br - 17][0]; kdy[c] = QD[br - 17][1]; }
         else if (br >= 0) { kind[c] = br < 8 ? 1 : 2; kdx[c] = GD[br & 7][0]; kdy[c] = GD[br & 7][1]; }
         sig = sig * 31 + (br + 2) * 17 + c;
     }
@@ -376,7 +411,7 @@ static int ink_box(const u8 *idx, int W, int h, const int kind[16], const int kd
     for (int c = 1; c < 16; c++) {
         if (!used[c]) continue;
         if (kind[c] == 3) l = r = t = bo = 1;
-        if (kind[c] == 2) { if (kdx[c] > 0) r = 1; if (kdx[c] < 0) l = 1; if (kdy[c] > 0) bo = 1; if (kdy[c] < 0) t = 1; }
+        if (kind[c] == 2 || kind[c] == 4) { if (kdx[c] > 0) r = 1; if (kdx[c] < 0) l = 1; if (kdy[c] > 0) bo = 1; if (kdy[c] < 0) t = 1; }
     }
     if (x1 - x0 >= 2) { x0 += l; x1 -= r; }
     if (y1 - y0 >= 2) { y0 += t; y1 -= bo; }
@@ -436,8 +471,8 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
 }
 
 /* the HD letters' width against the HD font's own: every font within this (one look) */
-#define WF_LO 0.97f
-#define WF_HI 1.03f
+#define WF_LO kanji_hd_min_width()
+#define WF_HI 1.35f
 /* publish the font's size / baseline / rules; 1 = they changed enough for the glyphs to be redrawn */
 static int font_publish(GFont *f) {
     int interior, kind[16], kdx[16], kdy[16], changed = 0;
@@ -451,21 +486,21 @@ static int font_publish(GFont *f) {
         sh_dn |= kind[c] == 2 && kdy[c] > 0;
         sh_up |= kind[c] == 2 && kdy[c] < 0;
     }
-    int pad_t = outline + sh_up, pad_b = outline + sh_dn;
-    /* glyph cells (dialogue, names): a row kept free above and below from the first glyph on, before
-     * the colour rules are sure, so the first letters are not drawn bigger and then shrunk */
-    if (f->w < 1000) { if (pad_t < 1) pad_t = 1; if (pad_b < 1) pad_b = 1; }
+    /* (a drop shadow / highlight beyond a descender or ascender may be cut by the cell, as the
+     * game's own often is: only an outline keeps its row) */
+    int pad_t = outline, pad_b = outline;
+    (void)sh_dn; (void)sh_up;
     float wf_unit = f->wf_n >= 3 ? medianf(f->wf_s, f->wf_n) : 0;   /* the game's width, cell px per em unit */
     for (int t = 0; t < 2; t++) {
         float em = f->em_n[t] ? medianf(f->em_s[t], f->em_n[t]) : 0;
         float bl = f->bl_n[t] ? medianf(f->bl_s[t], f->bl_n[t]) : 0;
         if (t == 0 && em > 0 && f->h > 0) {
-            /* One look for every font (that of the HD font, a bit widened at most): the letters
+            /* The letters
              * - fit their cell, ascenders ('d', 'l') and descenders ('g', 'y') whole (a size measured
-             *   from the capitals of a pixel font is too big for the HD font's long ascenders /
-             *   descenders, which the cell then cut off);
-             * - keep the HD font's proportions within WF_LO..WF_HI: a tall narrow pixel font gets
-             *   shorter letters rather than squeezed ones, a wide one is not stretched. */
+             *   from the capitals of a pixel font can be too big for the HD font's long ascenders /
+             *   descenders, which the cell then cuts off);
+             * - are not squeezed narrower than the HD font's own proportions (WF_LO): a tall narrow
+             *   pixel font gets shorter, rounder letters; a wide one keeps the game's width. */
             float asc, desc;
             kanji_hd_vext(&asc, &desc, f->nodesc);
             /* the rows the letters may use: inside the outline / shadow (for capitals / digits only,
@@ -502,8 +537,8 @@ static int font_publish(GFont *f) {
 
 /* stem width (cell pixels) of the HD Latin font at em cell pixels per em: its 'l' measured */
 static float hd_stem(float em, int light) {
-    static float last_em = -1, last = 0; static int last_light = -1;
-    if (em == last_em && light == last_light) return last;
+    static float last_em = -1, last = 0; static int last_light = -1; static unsigned last_gen = ~0u;
+    if (em == last_em && light == last_light && last_gen == s_fam_gen) return last;
     int K = 8, W = 8, H = 24;
     u8 *c = (u8 *)malloc((size_t)W * K * H * K);
     float w = 0;
@@ -513,7 +548,7 @@ static float hd_stem(float em, int light) {
         w = (float)n / K;
     }
     free(c);
-    last_em = em; last = w; last_light = light;
+    last_em = em; last = w; last_light = light; last_gen = s_fam_gen;
     return w;
 }
 
@@ -577,6 +612,8 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
             for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 1 && !G(X - r->kdx[c] * K / 2, Y - r->kdy[c] * K / 2)) { v = c; break; }
         } else {
             for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 2 && G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; }
+            for (int c = 1; c < 16 && !v; c++) if (r->cnt[c] && r->kind[c] == 4 &&
+                (G(X - r->kdx[c] * K, Y) || G(X, Y - r->kdy[c] * K) || G(X - r->kdx[c] * K, Y - r->kdy[c] * K))) { v = c; break; }
             for (int c = 1; c < 16 && !v; c++) if (r->cnt[c] && r->kind[c] == 3) {   /* within one native pixel of the glyph */
                 for (int dy = -K; dy <= K && !v; dy += 2) for (int dx = -K; dx <= K && !v; dx += 2)
                     if (dx * dx + dy * dy <= K * K && G(X + dx, Y + dy)) v = c;
@@ -606,9 +643,9 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     if (t == 0 && f->wfac > 0) {
         float hw = (box[2] - box[0]) * em;
         wfac = hw > 0 ? ink_w / hw : f->wfac;
-        float lo = f->wfac * 0.9f, hi = f->wfac * 1.1f;
-        if (lo < 0.85f) lo = 0.85f;
-        if (hi > 1.2f) hi = 1.2f;
+        float lo = f->wfac * 0.85f, hi = f->wfac * 1.45f;
+        if (hi < 1.0f) hi = 1.0f;
+        if (hi > 1.4f) hi = 1.4f;
         if (wfac < lo) wfac = lo;
         if (wfac > hi) wfac = hi;
     }
@@ -750,7 +787,7 @@ static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx
 #define UI_IMG 0xfea4ed34494f51c2ull
 /* plaque: on a patterned plate (no one border colour): every colour common on its border is background */
 static const struct { const char *text; int x, y, w, h, plaque; } LABELS[] = {
-    { "LEADER|STOCK|PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 33, 8 },
+    { "LEADER|STOCK|PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 32, 8 },
     { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
     { "Mana", 256, 152, 23, 10 }, { "Hp.", 288, 152, 14, 10 }, { "Mp.", 304, 152, 14, 10 }, { "Str.", 320, 152, 16, 10 },
@@ -1136,6 +1173,24 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
 void ht_configure(int on) {
     if (on != s_on) hw_text_flush();
     s_on = on;
+}
+/* the HD font family (settings): the fonts' sizes are learnt again with it and everything redrawn */
+void ht_set_font(int family) {
+    if (!kanji_hd_set_family(family)) return;
+    s_fam_gen++;
+    for (int i = 0; i < 12; i++) if (s_gf[i].w) {
+        int w = s_gf[i].w, h = s_gf[i].h, nd = s_gf[i].nodesc; unsigned ver = s_gf[i].ver;
+        memset(&s_gf[i], 0, sizeof s_gf[i]);
+        s_gf[i].w = w; s_gf[i].h = h; s_gf[i].nodesc = nd; s_gf[i].ver = ver + 1;
+    }
+    for (int i = 0; i < s_all_n; i++) {
+        Ent *e = s_all[i];
+        if (e->kind == 3) { unsigned ver = e->f->ver; memset(e->f, 0, sizeof *e->f); e->f->ver = ver + 1; label_learn(e); }
+        else ent_learn(e);
+    }
+    for (int i = 0; i < 12; i++) if (s_gf[i].w) font_publish(&s_gf[i]);
+    for (int i = 0; i < s_all_n; i++) { Ent *e = s_all[i]; free(e->px); e->px = NULL; e->fail_K = 0; e->fail_ver = 0; }
+    atlas_clear();
 }
 void ht_set_scale(int scale) {
     if (scale < 2) scale = 2;

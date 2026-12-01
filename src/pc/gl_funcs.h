@@ -13,6 +13,7 @@ typedef float GLfloat;
 typedef char GLchar;
 typedef unsigned char GLboolean;
 typedef ptrdiff_t GLsizeiptr;
+typedef unsigned long long GLuint64;
 
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_TEXTURE_MAG_FILTER 0x2800
@@ -66,6 +67,11 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_TRIANGLES 0x0004
 #define GL_UNPACK_ROW_LENGTH 0x0CF2
 #define GL_TRUE 1
+#define GL_TIME_ELAPSED 0x88BF
+#define GL_QUERY_RESULT 0x8866
+#define GL_QUERY_RESULT_AVAILABLE 0x8867
+#define GL_R8 0x8229
+#define GL_RED 0x1903
 
 #define GL_FUNCS \
     X(void, Viewport, (GLint, GLint, GLsizei, GLsizei)) \
@@ -126,7 +132,12 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, Uniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Uniform4i, (GLint, GLint, GLint, GLint, GLint)) \
     X(void, GetIntegerv, (GLenum, GLint *)) \
-    X(void, BindFramebuffer, (GLenum, GLuint))
+    X(void, BindFramebuffer, (GLenum, GLuint)) \
+    X(void, GenQueries, (GLsizei, GLuint *)) \
+    X(void, BeginQuery, (GLenum, GLuint)) \
+    X(void, EndQuery, (GLenum)) \
+    X(void, GetQueryObjectiv, (GLuint, GLenum, GLint *)) \
+    X(void, GetQueryObjectui64v, (GLuint, GLenum, GLuint64 *))
 
 #define X(ret, name, args) typedef ret (GLCC *PFN_##name) args; extern PFN_##name gl##name;
 GL_FUNCS

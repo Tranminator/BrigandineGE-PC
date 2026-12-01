@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 extern "C" {
 #include "rt.h"
@@ -216,6 +217,122 @@ extern "C" void kanji_selftest(void) {
             putchar('\n');
         }
     }
+}
+
+// ------------------------------------------------------------------ HD text
+// A smooth font for the HD renderer (hdtext.c), which redraws the game's glyph cells and font sheets
+// with it at the internal resolution. Bundled (SIL OFL, Google Fonts): PT Sans Narrow Bold for Latin
+// (narrow enough for the game's 8-pixel letters), M PLUS 1p for the rest.
+static stbtt_fontinfo s_hd_font, s_hd_font2, s_hd_font3;   // + the main font's regular weight (thin fonts)
+static int s_hd_has3;
+//   // Latin (narrow, fits the game's 8-pixel letters), fallback
+static unsigned char *s_hd_ttf;
+static int s_hd_state, s_hd_has2;   // 0 untried, 1 ok, -1 none
+static const char *HD_FONTS[] = {
+    "assets/fonts/PT_Sans-Narrow-Web-Bold.ttf",
+    "assets/fonts/MPLUS1p-Medium.ttf",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
+    "C:\\Windows\\Fonts\\YuGothM.ttc",
+    "C:\\Windows\\Fonts\\segoeui.ttf",
+};
+static bool hd_try(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    unsigned char *b = (unsigned char *)malloc((size_t)n);
+    if (fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return false; }
+    fclose(f);
+    if (!stbtt_InitFont(&s_hd_font, b, stbtt_GetFontOffsetForIndex(b, 0))) { free(b); return false; }
+    s_hd_ttf = b; s_hd_state = 1;
+    rt_log("[kanji] HD text font: %s", path);
+    return true;
+}
+static void hd_load(void) {
+    s_hd_state = -1;
+    const char *force = getenv("BRIG_HD_FONT");
+    if (force && hd_try(force)) return;
+    char path[1024];
+    const char *base = SDL_GetBasePath();
+    for (const char *p : HD_FONTS) {
+        if (base && p[0] != '/' && p[1] != ':') {
+            snprintf(path, sizeof path, "%s%s", base, p);
+            if (hd_try(path)) break;
+        }
+        if (hd_try(p)) break;
+    }
+    if (s_hd_state == 1) {   /* the second bundled font: for characters the first has not */
+        stbtt_fontinfo first = s_hd_font;
+        int st = s_hd_state; unsigned char *t = s_hd_ttf;
+        s_hd_state = 0;
+        snprintf(path, sizeof path, "%s%s", base ? base : "", "assets/fonts/MPLUS1p-Medium.ttf");
+        if (hd_try(path) || hd_try("assets/fonts/MPLUS1p-Medium.ttf")) { s_hd_font2 = s_hd_font; s_hd_has2 = 1; }
+        s_hd_state = 0;   /* the regular weight of the Latin font, for the game's thin fonts */
+        snprintf(path, sizeof path, "%s%s", base ? base : "", "assets/fonts/PT_Sans-Narrow-Web-Regular.ttf");
+        if (hd_try(path) || hd_try("assets/fonts/PT_Sans-Narrow-Web-Regular.ttf")) { s_hd_font3 = s_hd_font; s_hd_has3 = 1; }
+        s_hd_font = first; s_hd_state = st; s_hd_ttf = t;
+    }
+    if (base) SDL_free((void *)base);
+}
+
+extern "C" unsigned kanji_sjis_unicode(unsigned sjis) { return sjis_to_unicode(sjis & 0xFFFF); }
+
+// HD text: the font a character is drawn with, and its box in em units (y up, from the baseline).
+// 0 = no glyph. font: 1 = the main (Latin) font, 2 = the fallback (Japanese).
+static stbtt_fontinfo *hd_pick(unsigned *u, int *gi, int *font, int light = 0) {
+    if (!s_hd_state) hd_load();
+    if (s_hd_state != 1 || !*u) return NULL;
+    if (*u >= 0xFF01 && *u <= 0xFF5E) *u -= 0xFEE0;          // full-width ASCII: the font's own Latin
+    if (*u == 0x3000) *u = ' ';
+    stbtt_fontinfo *fi = &s_hd_font; *font = 1;
+    *gi = stbtt_FindGlyphIndex(fi, (int)*u);
+    if (!*gi && s_hd_has2) { fi = &s_hd_font2; *font = 2; *gi = stbtt_FindGlyphIndex(fi, (int)*u); }
+    if (*gi && *font == 1 && light && s_hd_has3) {
+        int g3 = stbtt_FindGlyphIndex(&s_hd_font3, (int)*u);
+        if (g3) { fi = &s_hd_font3; *gi = g3; }
+    }
+    return *gi ? fi : NULL;
+}
+extern "C" int kanji_hd_box(unsigned u, float box[4]) {
+    int gi, font, x0, y0, x1, y1;
+    stbtt_fontinfo *fi = hd_pick(&u, &gi, &font);
+    if (!fi || !stbtt_GetGlyphBox(fi, gi, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0) return 0;
+    float em = stbtt_ScaleForMappingEmToPixels(fi, 1.0f);
+    box[0] = x0 * em; box[1] = y0 * em; box[2] = x1 * em; box[3] = y1 * em;
+    return font;
+}
+
+// Smooth glyph for HD text, typeset: unicode `u` drawn into a (W*K) x (H*K) coverage image
+// (0..255) at `em` cell pixels per em, its baseline on row `base` and its ink centred on column
+// `cx` (cell pixels), widened by wfac (the game's letters are wider than the HD font's). Wider than `max_w`: narrowed (down to 80 %), never made smaller, so all the
+// letters of a font keep one size. 1 = drawn.
+extern "C" int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w,
+                             int light, unsigned char *out) {
+    memset(out, 0, (size_t)W * K * H * K);
+    int gi, font, bx0, by0, bx1, by1;
+    stbtt_fontinfo *fi = hd_pick(&u, &gi, &font, light);
+    if (!fi || !stbtt_GetGlyphBox(fi, gi, &bx0, &by0, &bx1, &by1) || bx1 <= bx0 || by1 <= by0) return 0;
+    float sy = em * stbtt_ScaleForMappingEmToPixels(fi, 1.0f), sx = sy * (wfac > 0 ? wfac : 1.0f);
+    float bw = (float)(bx1 - bx0);
+    if (bw * sx > max_w) { sx = max_w / bw; if (sx < 0.8f * sy) sx = 0.8f * sy; }
+    float SX = sx * K, SY = sy * K;
+    int x0, y0, x1, y1;
+    stbtt_GetGlyphBitmapBox(fi, gi, SX, SY, &x0, &y0, &x1, &y1);   // y0 / y1: from the baseline, y down
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0) return 0;
+    unsigned char *bmp = (unsigned char *)calloc((size_t)w * h, 1);
+    stbtt_MakeGlyphBitmap(fi, bmp, w, h, w, SX, SY, gi);
+    int ox = (int)floorf(cx * K - w * 0.5f + 0.5f), oy = (int)floorf(base * K + 0.5f) + y0;
+    for (int y = 0; y < h; y++) {
+        int ry = oy + y;
+        if (ry < 0 || ry >= H * K) continue;
+        for (int x = 0; x < w; x++) {
+            int rx = ox + x;
+            if (rx < 0 || rx >= W * K) continue;
+            out[ry * W * K + rx] = bmp[y * w + x];
+        }
+    }
+    free(bmp);
+    return 1;
 }
 
 // save state: the code->slot table (addresses handed to the game must stay valid)

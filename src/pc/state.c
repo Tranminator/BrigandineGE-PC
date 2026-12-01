@@ -110,6 +110,7 @@ static void all_modules(StateIO *s, Ctx *c) {
     spu_state(s);
     memcard_state(s);
     kanji_state(s);
+    hd_state(s);    /* last: optional, older states end before it */
 }
 
 static void fill_header(StateHeader *h) {

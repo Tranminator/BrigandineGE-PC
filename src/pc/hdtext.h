@@ -1,0 +1,31 @@
+/* HD text for the hardware renderer (hdtext.c).
+ *
+ * The game draws its text from small 4-bit glyph cells it builds and uploads to VRAM (one per
+ * character), and from a few font sheets (a grid of characters in an image). Hooks on the glyph
+ * builders say which character each uploaded cell is; the cell is then redrawn with a vector font
+ * (kanji.cpp) at the renderer's scale, keeping the game's layout, colours, outline and shadow
+ * (the HD cell holds palette indices, so fades and colour changes still come from the game's CLUT).
+ *
+ * A textured primitive sampling inside such a cell / sheet area is drawn by gpu_hw.c from the HD
+ * cell with its own small shader; everything else keeps the normal shader untouched. */
+#pragma once
+#include "rt.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void ht_configure(int on);                           /* setting: HD text on / off */
+void ht_set_scale(int scale);                        /* renderer scale: HD cells are made at this size */
+void ht_on_upload(int x, int y, int w, int h);       /* after g_vram was written by a CPU upload */
+void ht_on_write(int x, int y, int w, int h);        /* any other VRAM write (draw, fill, copy dest) */
+void ht_on_copy(int sx, int sy, int dx, int dy, int w, int h);
+void ht_on_reset(void);                              /* VRAM replaced wholesale (state load, resync) */
+/* HD cell for a textured primitive: 1 and the 4 vertex words for the text shader when there is one */
+int  ht_lookup(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]);
+unsigned ht_atlas(void);                             /* GL_R8 texture of HD cells (palette indices) */
+void ht_gl_reset(void);                              /* GL objects are being destroyed */
+void ht_stats(char *buf, int n);                     /* one line for the settings window */
+
+#ifdef __cplusplus
+}
+#endif

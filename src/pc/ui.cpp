@@ -12,6 +12,7 @@
 
 extern "C" {
 #include "settings.h"
+#include "hdtext.h"
 #include "state.h"
 void platform_apply_video(void);
 void platform_apply_display(void);
@@ -176,6 +177,16 @@ static void tab_graphics(void) {
         }
         hint("2x and up draw the game with the graphics card at a higher resolution: sharper 3D, smooth "
              "colour gradients. Native is the exact PS1 picture. Scanline/CRT shaders look best at Native.");
+        ImGui::BeginDisabled(cur_s < 2);
+        bool ht = g_settings.hd_text != 0;
+        if (ImGui::Checkbox("HD text", &ht)) { g_settings.hd_text = ht; settings_apply(); }
+        ImGui::EndDisabled();
+        char st[160]; ht_stats(st, sizeof st);
+        char msg[400];
+        snprintf(msg, sizeof msg, "Draws the game's text (dialogue, menus, names, numbers) with a vector font at the internal "
+                 "resolution instead of the dot font: same layout and colours. Text already on screen changes the next "
+                 "time it is drawn. (%s)", st);
+        hint(msg);
     }
 
     ImGui::SeparatorText("Shader");

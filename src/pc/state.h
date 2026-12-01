@@ -24,6 +24,7 @@ void audio_state(StateIO *s);    /* CD audio volume, XA decoder */
 void spu_state(StateIO *s);      /* SPU RAM, banks, voices, sequences, reverb */
 void memcard_state(StateIO *s);  /* pending async command (card data itself lives on disk) */
 void kanji_state(StateIO *s);    /* BIOS-font replacement glyph slots */
+void hd_state(StateIO *s);       /* HD text: where text images are (optional trailing section, hdtext.c) */
 
 /* slots: 1..10 manual, AUTO_BASE+1..AUTO_BASE+AUTO_COUNT autosaves */
 #define AUTO_BASE  100

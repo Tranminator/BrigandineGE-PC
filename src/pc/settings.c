@@ -3,12 +3,13 @@
  *   Windows: %APPDATA%\PortGamePC\Brigandine\settings.cfg
  * Priority: environment variable (BRIG_BGM_VOLUME / BRIG_SFX_VOLUME / BRIG_MOVIE_VOLUME) > file > default. */
 #include "settings.h"
+#include "hdtext.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_settings = { 30, 100, 50, 1, 0, 0, 0, 1, 1, 1, 50, 1, 1, 1, 0, 0, 3, 0 };   /* BGM 30% matches the emulator balance (user-tested); movies 50% (user choice) */
+Settings g_settings = { 30, 100, 50, 1, 0, 0, 0, 1, 1, 1, 50, 1, 1, 1, 0, 0, 3, 0, 1 };   /* BGM 30% matches the emulator balance (user-tested); movies 50% (user choice) */
 extern float g_bgm_gain, g_sfx_gain, g_movie_gain;   /* audio.c */
 
 static char g_path[1024];
@@ -20,6 +21,7 @@ void settings_apply(void) {
     g_bgm_gain = g_settings.bgm / 100.0f;
     g_sfx_gain = g_settings.sfx / 100.0f;
     g_movie_gain = g_settings.movie / 100.0f;
+    ht_configure(g_settings.hd_text);
 }
 
 void settings_load(void) {
@@ -48,6 +50,7 @@ void settings_load(void) {
             else if (sscanf(line, "fullscreen=%d", &v) == 1) g_settings.fullscreen = v != 0;
             else if (sscanf(line, "window_scale=%d", &v) == 1) g_settings.window_scale = clamp_range(v, 1, 4);
             else if (sscanf(line, "widescreen=%d", &v) == 1) g_settings.widescreen = clamp_range(v, 0, 2);
+            else if (sscanf(line, "hd_text=%d", &v) == 1) g_settings.hd_text = v != 0;
         }
         fclose(f);
     }
@@ -60,6 +63,7 @@ void settings_load(void) {
     if ((e = getenv("BRIG_FAST_LOAD"))) g_settings.fast_load = atoi(e) != 0;
     if ((e = getenv("BRIG_SCALE"))) g_settings.render_scale = clamp_range(atoi(e), 1, 8);
     if ((e = getenv("BRIG_WIDESCREEN"))) g_settings.widescreen = clamp_range(atoi(e), 0, 2);
+    if ((e = getenv("BRIG_HD_TEXT"))) g_settings.hd_text = atoi(e) != 0;
     settings_apply();
 }
 
@@ -73,9 +77,10 @@ void settings_save(void) {
                "# fullscreen 0 = window / 1 = fullscreen, window_scale 1-4 = window size in multiples of 320x240, widescreen 0 off / 1 16:9 / 2 16:10\n"
                "vsync=%d\nframeskip=%d\nshow_perf=%d\nrender_scale=%d\nscreen_fit=%d\nfullscreen=%d\nwindow_scale=%d\nwidescreen=%d\n"
                "# system: fast_load 0 = original CD speed / 1 = instant, autosave 0/1, slot = save slot for F5/F9 (1-10), mouse 0/1, mouse_speed 5-200 (%%), mouse_capture 0/1\nfast_load=%d\nautosave=%d\nslot=%d\nmouse=%d\nmouse_speed=%d\nmouse_capture=%d\n"
-               "# disc in the drive at the last session (1 / 2): the next start boots that disc\ndisc=%d\n",
+               "# disc in the drive at the last session (1 / 2): the next start boots that disc\ndisc=%d\n"
+               "# hd_text 0/1 = the game's text drawn with a vector font at the render scale (2x and up)\nhd_text=%d\n",
             g_settings.bgm, g_settings.sfx, g_settings.movie, g_settings.vsync, g_settings.frameskip, g_settings.show_perf, g_settings.render_scale, g_settings.screen_fit, g_settings.fullscreen, g_settings.window_scale, g_settings.widescreen,
-            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc);
+            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc, g_settings.hd_text);
     fclose(f);
 }
 

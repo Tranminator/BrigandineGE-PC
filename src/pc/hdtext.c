@@ -1,0 +1,821 @@
+/* HD text: glyph cells and font sheets redrawn with a vector font. See hdtext.h. */
+#include "hdtext.h"
+#include "gpu.h"
+#include "gl_funcs.h"
+#include "state.h"
+#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <ctype.h>
+
+void rt_log(const char *fmt, ...);
+extern u32 g_vblank_count;
+void hw_text_flush(void);   /* gpu_hw.c: draw queued text primitives (before atlas places are reused) */
+unsigned kanji_sjis_unicode(unsigned sjis);
+int kanji_hd_box(unsigned u, float box[4]);
+int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w, int light, unsigned char *out);
+
+static int s_on = 1;
+static int s_K = 8;                 /* HD pixels per texel = the renderer's scale */
+static int s_trace = -1;
+#define TRACE (s_trace < 0 ? (s_trace = getenv("BRIG_HD_TRACE") != NULL) : s_trace)
+
+/* ------------------------------------------------------------------ hashing */
+static u64 fnv_rect(int x, int y, int w, int h) {
+    u64 hsh = 14695981039346656037ull;
+    for (int j = 0; j < h; j++) {
+        const u16 *p = &g_vram[((y + j) & 511) * VRAM_W];
+        for (int i = 0; i < w; i++) {
+            u16 v = p[(x + i) & 1023];
+            hsh = (hsh ^ (v & 0xFF)) * 1099511628211ull;
+            hsh = (hsh ^ (v >> 8)) * 1099511628211ull;
+        }
+    }
+    return hsh;
+}
+static u32 mix64(u64 a) { a ^= a >> 33; a *= 0xff51afd7ed558ccdull; a ^= a >> 33; return (u32)a; }
+
+/* ------------------------------------------------------------------ HD entries */
+/* An HD version of an area of an uploaded image (a whole glyph cell, a font sheet, a row of
+ * characters inside a picture): one palette index per HD pixel, made at s_K. The source texels and
+ * what they are stay with it, so it can be made again at another scale or when its font settles. */
+typedef struct GFont GFont;
+typedef struct Ent {
+    u64 img;                    /* hash of the uploaded image */
+    s16 sx, sy, sw, sh;         /* the area, in texels of the image */
+    int kind;                   /* 0 glyph cell, 1 font sheet, 2 font row in a picture */
+    int def;                    /* glyph: unicode; sheet / row: table index */
+    GFont *f;
+    unsigned ver;               /* font version it was made with */
+    u8 *src;                    /* the area's texels (palette indices), sw x sh */
+    u8 *px; int K;              /* HD pixels (sw*K x sh*K), NULL = to make */
+    int ax, ay; unsigned gen;   /* atlas place (gen == s_gen: valid) */
+    struct Ent *next_same;      /* other entries of the same image */
+} Ent;
+static Ent **s_tab; static int s_tab_cap, s_tab_n;    /* by image hash (first entry of a chain) */
+static Ent **s_all; static int s_all_n, s_all_cap;
+
+static Ent *ent_first(u64 img) {
+    if (!s_tab_cap) return NULL;
+    u32 m = (u32)s_tab_cap - 1, i = mix64(img) & m;
+    while (s_tab[i]) { if (s_tab[i]->img == img) return s_tab[i]; i = (i + 1) & m; }
+    return NULL;
+}
+static void tab_put(Ent *e) {
+    if (s_tab_n * 2 >= s_tab_cap) {
+        Ent **old = s_tab; int oc = s_tab_cap;
+        s_tab_cap = s_tab_cap ? s_tab_cap * 2 : 1024; s_tab = (Ent **)calloc((size_t)s_tab_cap, sizeof(Ent *)); s_tab_n = 0;
+        for (int i = 0; i < oc; i++) if (old[i]) tab_put(old[i]);
+        free(old);
+    }
+    u32 m = (u32)s_tab_cap - 1, i = mix64(e->img) & m;
+    while (s_tab[i]) i = (i + 1) & m;
+    s_tab[i] = e; s_tab_n++;
+}
+static Ent *ent_add(u64 img, int sx, int sy, int sw, int sh, int kind, int def) {
+    Ent *e = (Ent *)calloc(1, sizeof(Ent));
+    e->img = img; e->sx = (s16)sx; e->sy = (s16)sy; e->sw = (s16)sw; e->sh = (s16)sh; e->kind = kind; e->def = def;
+    e->src = (u8 *)calloc((size_t)sw * sh, 1);
+    Ent *first = ent_first(img);
+    if (first) { e->next_same = first->next_same; first->next_same = e; }
+    else tab_put(e);
+    if (s_all_n == s_all_cap) { s_all_cap = s_all_cap ? s_all_cap * 2 : 512; s_all = (Ent **)realloc(s_all, (size_t)s_all_cap * sizeof(Ent *)); }
+    s_all[s_all_n++] = e;
+    return e;
+}
+
+/* ------------------------------------------------------------------ atlas */
+/* one GL_R8 texture, shelves of rows; when full it is emptied and entries come back as drawn */
+#define AT 4096
+static GLuint s_atlas;
+static unsigned s_gen = 1;
+static int s_shelf_y[64], s_shelf_h[64], s_shelf_x[64], s_nshelf, s_at_top;
+static int s_hits, s_loads;
+
+static void atlas_clear(void) {
+    hw_text_flush();
+    s_gen++; s_nshelf = 0; s_at_top = 0;
+}
+static int atlas_alloc(int w, int h, int *ax, int *ay) {
+    if (w > AT || h > AT) return 0;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < s_nshelf; i++)
+            if (h <= s_shelf_h[i] && h * 4 >= s_shelf_h[i] * 3 && s_shelf_x[i] + w <= AT) {
+                *ax = s_shelf_x[i]; *ay = s_shelf_y[i]; s_shelf_x[i] += w; return 1;
+            }
+        if (s_nshelf < 64 && s_at_top + h <= AT) {
+            int i = s_nshelf++;
+            s_shelf_y[i] = s_at_top; s_shelf_h[i] = h; s_shelf_x[i] = w; s_at_top += h;
+            *ax = 0; *ay = s_shelf_y[i]; return 1;
+        }
+        atlas_clear();
+    }
+    return 0;
+}
+static int ensure_atlas(void) {
+    if (s_atlas) return 1;
+    glGenTextures(1, &s_atlas);
+    glBindTexture(GL_TEXTURE_2D, s_atlas);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, AT, AT, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    s_gen++; s_nshelf = 0; s_at_top = 0;
+    return 1;
+}
+unsigned ht_atlas(void) { return s_atlas; }
+void ht_gl_reset(void) {
+    if (s_atlas) { glDeleteTextures(1, &s_atlas); s_atlas = 0; }
+    s_gen++; s_nshelf = 0; s_at_top = 0;
+}
+static void atlas_upload(Ent *e) {
+    glBindTexture(GL_TEXTURE_2D, s_atlas);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, e->ax, e->ay, e->sw * e->K, e->sh * e->K, GL_RED, GL_UNSIGNED_BYTE, e->px);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+/* ------------------------------------------------------------------ glyph identity */
+/* the glyph builders (hook_list.txt): a0 = pointer to the character (ASCII, or a Shift-JIS pair),
+ * or a glyph index made by 80020A74 from a Shift-JIS code; the next cell-sized upload is that character */
+static unsigned s_pending; static u32 s_pending_vb, s_last_sjis;
+static void glyph_from_ptr(Ctx *c) {
+    u32 b0 = rd8(c->r[4]);
+    s_pending = b0 >= 0x80 ? kanji_sjis_unicode((b0 << 8) | rd8(c->r[4] + 1)) : b0;
+    s_pending_vb = g_vblank_count;
+}
+static void glyph_from_code(Ctx *c) { (void)c; s_pending = kanji_sjis_unicode(s_last_sjis); s_pending_vb = g_vblank_count; }
+void hook_f_main_80020A74(Ctx *c) { s_last_sjis = c->r[4] & 0xFFFF; }
+void hook_f_main_8001D004(Ctx *c) { glyph_from_ptr(c); }
+void hook_f_main_8001D23C(Ctx *c) { glyph_from_ptr(c); }
+void hook_f_main_8001D428(Ctx *c) { glyph_from_ptr(c); }
+void hook_f_main_8001D6E8(Ctx *c) { glyph_from_ptr(c); }
+void hook_f_main_8001DAA4(Ctx *c) { glyph_from_code(c); }
+void hook_f_main_8001DC78(Ctx *c) { glyph_from_code(c); }
+void hook_f_main_8001DF8C(Ctx *c) { glyph_from_code(c); }
+static int is_glyph_cell(int w, int h) { return w >= 2 && w <= 6 && h >= 11 && h <= 16; }
+
+
+/* ------------------------------------------------------------------ regions */
+/* where text images are in VRAM: glyph cells (with their character) and known font images. Small
+ * later writes into one (a CLUT row in a page corner) are "damage": primitives sampling them are
+ * drawn normally, the rest stays usable. */
+typedef struct { s16 x, y, w, h; u64 img; u8 ndmg; s16 dmg[4][4]; u32 u; } Region;
+#define MAX_REG 2048
+static Region s_reg[MAX_REG];
+static int s_nreg;
+static unsigned short s_blk[8][16];          /* regions touching each 64x64 VRAM block */
+static int s_idx_dirty = 1;
+static short s_bstart[129], s_blist[MAX_REG * 8];
+
+static void blk_mark(const Region *r, int d) {
+    int bx0 = r->x >> 6, bx1 = (r->x + r->w - 1) >> 6, by0 = r->y >> 6, by1 = (r->y + r->h - 1) >> 6;
+    for (int by = by0; by <= by1 && by < 8; by++) for (int bx = bx0; bx <= bx1 && bx < 16; bx++) s_blk[by][bx] += d;
+}
+static void reg_del(int i) { blk_mark(&s_reg[i], -1); s_reg[i] = s_reg[--s_nreg]; s_idx_dirty = 1; }
+static void idx_build(void) {
+    s_idx_dirty = 0;
+    int cnt[128] = {0}, n = 0;
+    for (int i = 0; i < s_nreg; i++) {
+        const Region *r = &s_reg[i];
+        for (int by = r->y >> 6; by <= (r->y + r->h - 1) >> 6 && by < 8; by++)
+            for (int bx = r->x >> 6; bx <= (r->x + r->w - 1) >> 6 && bx < 16; bx++) cnt[by * 16 + bx]++;
+    }
+    for (int b = 0; b < 128; b++) { s_bstart[b] = (short)n; n += cnt[b]; if (n > MAX_REG * 8) n = MAX_REG * 8; }
+    s_bstart[128] = (short)n;
+    int fill[128]; for (int b = 0; b < 128; b++) fill[b] = s_bstart[b];
+    for (int i = 0; i < s_nreg; i++) {
+        const Region *r = &s_reg[i];
+        for (int by = r->y >> 6; by <= (r->y + r->h - 1) >> 6 && by < 8; by++)
+            for (int bx = r->x >> 6; bx <= (r->x + r->w - 1) >> 6 && bx < 16; bx++) {
+                int b = by * 16 + bx;
+                if (fill[b] < s_bstart[b + 1]) s_blist[fill[b]++] = (short)i;
+            }
+    }
+}
+static int blk_any(int x, int y, int w, int h) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > VRAM_W) w = VRAM_W - x;
+    if (y + h > VRAM_H) h = VRAM_H - y;
+    if (w <= 0 || h <= 0) return 0;
+    for (int by = y >> 6; by <= (y + h - 1) >> 6; by++) for (int bx = x >> 6; bx <= (x + w - 1) >> 6; bx++)
+        if (s_blk[by][bx]) return 1;
+    return 0;
+}
+static void reg_drop(int x, int y, int w, int h) {
+    if (!s_nreg || !blk_any(x, y, w, h)) return;
+    for (int i = s_nreg - 1; i >= 0; i--) {
+        Region *r = &s_reg[i];
+        if (r->x < x + w && x < r->x + r->w && r->y < y + h && y < r->y + r->h) {
+            int ix0 = x > r->x ? x : r->x, iy0 = y > r->y ? y : r->y;
+            int ix1 = x + w < r->x + r->w ? x + w : r->x + r->w, iy1 = y + h < r->y + r->h ? y + h : r->y + r->h;
+            if ((ix1 - ix0) * (iy1 - iy0) * 8 <= r->w * r->h && r->ndmg < 4) {   /* a small part: damage */
+                s16 *d = r->dmg[r->ndmg++];
+                d[0] = (s16)ix0; d[1] = (s16)iy0; d[2] = (s16)ix1; d[3] = (s16)iy1;
+                continue;
+            }
+            reg_del(i);
+        }
+    }
+}
+static void reg_add(int x, int y, int w, int h, u64 img, u32 u) {
+    if (s_nreg == MAX_REG) reg_del(0);
+    Region *r = &s_reg[s_nreg++];
+    memset(r, 0, sizeof *r);
+    r->x = (s16)x; r->y = (s16)y; r->w = (s16)w; r->h = (s16)h; r->img = img; r->u = u;
+    s_idx_dirty = 1;
+    blk_mark(r, 1);
+}
+
+/* The game's fonts, told apart by their glyph cell size. Per font, learnt from its glyphs:
+ *  - how each colour of a cell relates to the letter (fill / lit or dark edge / drop shadow / outline);
+ *  - one letter size (em, cell pixels) and one baseline (row) per HD font (Latin, Japanese): the
+ *    medians over the glyphs seen, so every letter of a line has the same size and sits on the same
+ *    line (each glyph fitted into its own ink box made a 'g' big and low, an 'a' as tall as an 'A').
+ * Glyphs drawn before these settle are redrawn when they change. */
+struct GFont {
+    int w, h;
+    double cnt[16], inter[16][17], uni[16][17];
+    float em_s[2][64], bl_s[2][64]; int em_n[2], bl_n[2], em_tall[2];
+    float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
+    float wf_s[64]; int wf_n;    /* width samples: the game's letter / the HD letter */
+    float em[2], base[2], stroke, wfac;   /* published (0 = none yet) */
+    int sig; unsigned ver;
+};
+static GFont s_gf[12];
+static GFont *gfont(int w, int h) {
+    for (int i = 0; i < 12; i++) if (s_gf[i].w == w && s_gf[i].h == h) return &s_gf[i];
+    for (int i = 0; i < 12; i++) if (!s_gf[i].w) { s_gf[i].w = w; s_gf[i].h = h; return &s_gf[i]; }
+    memset(&s_gf[11], 0, sizeof s_gf[11]); s_gf[11].w = w; s_gf[11].h = h;
+    return &s_gf[11];
+}
+static float medianf(const float *a, int n) {
+    float t[64]; if (n > 64) n = 64;
+    memcpy(t, a, (size_t)n * sizeof(float));
+    for (int i = 1; i < n; i++) { float v = t[i]; int j = i; while (j > 0 && t[j - 1] > v) { t[j] = t[j - 1]; j--; } t[j] = v; }
+    return n & 1 ? t[n / 2] : 0.5f * (t[n / 2 - 1] + t[n / 2]);
+}
+static void push_sample(float *a, int *n, float v) { a[*n % 64] = v; (*n)++; }
+
+static const int GD[8][2] = { {1,0},{0,1},{1,1},{-1,0},{0,-1},{-1,-1},{1,-1},{-1,1} };
+#define IX(j, i) idx[(j) * 24 + (i)]
+#define IN(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W)
+
+/* colour statistics of one cell into its font:
+ *   shadow   - the rest of the glyph moved by (dx, dy), where the glyph is not (drop shadow)
+ *   edge     - the glyph's pixels with no glyph pixel at (-dx, -dy) (lit / dark side of strokes)
+ *   outline  - around the other colours on every side */
+static void font_learn_colours(GFont *f, const u8 *idx, int W, int h) {
+    int cnt[16] = {0};
+    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (IX(j, i)) cnt[IX(j, i)]++;
+    for (int c = 1; c < 16; c++) {
+        if (!cnt[c]) continue;
+        f->cnt[c] += cnt[c];
+        for (int d = 0; d < 8; d++) {
+            int dx = GD[d][0], dy = GD[d][1], inter[2] = {0, 0}, uni[2] = {0, 0};
+            for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+                int isc = IX(j, i) == c;
+                int e = IX(j, i) && !(IN(j - dy, i - dx) && IX(j - dy, i - dx));
+                int o = IN(j - dy, i - dx) && IX(j - dy, i - dx) && IX(j - dy, i - dx) != c && !(IX(j, i) && IX(j, i) != c);
+                inter[0] += isc && e; uni[0] += isc || e;
+                inter[1] += isc && o; uni[1] += isc || o;
+            }
+            f->inter[c][d] += inter[0]; f->uni[c][d] += uni[0];
+            f->inter[c][8 + d] += inter[1]; f->uni[c][8 + d] += uni[1];
+        }
+        int in = 0, un = 0;
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+            int isc = IX(j, i) == c, near = 0;
+            if (!(IX(j, i) && IX(j, i) != c))
+                for (int d = 0; d < 8 && !near; d++) { int jj = j + GD[d][1], ii = i + GD[d][0]; near = IN(jj, ii) && IX(jj, ii) && IX(jj, ii) != c; }
+            in += isc && near; un += isc || near;
+        }
+        f->inter[c][16] += in; f->uni[c][16] += un;
+    }
+}
+
+/* the font's rules: the fill is the colour that leaves the others best explained (a drop shadow counts
+ * a bit more than an edge: a thin white stroke is all "edge", yet it is the letter, its grey copy the
+ * shadow); every other colour takes the rule that fits it best. Returns a signature of the rules. */
+static int font_rules(const GFont *f, int *interior, int kind[16], int kdx[16], int kdy[16]) {
+    double bscore = -1; *interior = 0;
+    for (int F = 1; F < 16; F++) {
+        if (!(f->cnt[F] > 0)) continue;
+        double sc = 0;
+        for (int c = 1; c < 16; c++) {
+            if (c == F || !(f->cnt[c] > 0)) continue;
+            double bi = 0;
+            for (int r = 0; r < 17; r++) {
+                double iou = f->uni[c][r] > 0 ? f->inter[c][r] / f->uni[c][r] : 0;
+                if (r >= 8) iou *= r == 16 ? 1.2 : 1.15;
+                if (iou > bi) bi = iou;
+            }
+            sc += bi * f->cnt[c];
+        }
+        sc /= f->cnt[F] + 1;
+        if (sc > bscore || (sc == bscore && f->cnt[F] > f->cnt[*interior])) { bscore = sc; *interior = F; }
+    }
+    int sig = *interior;
+    for (int c = 1; c < 16; c++) {
+        kind[c] = 0; kdx[c] = kdy[c] = 0;
+        if (!(f->cnt[c] > 0) || c == *interior) continue;
+        double best = 0.3; int br = -1;
+        for (int r = 0; r < 17; r++) {
+            double iou = f->uni[c][r] > 0 ? f->inter[c][r] / f->uni[c][r] : 0;
+            if (r >= 8) iou *= r == 16 ? 1.2 : 1.15;
+            if (iou > best) { best = iou; br = r; }
+        }
+        if (br == 16) kind[c] = 3;
+        else if (br >= 0) { kind[c] = br < 8 ? 1 : 2; kdx[c] = GD[br & 7][0]; kdy[c] = GD[br & 7][1]; }
+        sig = sig * 31 + (br + 2) * 17 + c;
+    }
+    return sig;
+}
+
+/* fonts with an outline often fill their letters with several colours (a gradient row by row): the
+ * colours lying wholly inside the outline are all fill, drawn in HD with the colour of the same row
+ * of the cell (fill[c] = 1) */
+static void cell_fill(const u8 *idx, int W, int h, int *interior, int kind[16], int fill[16]) {
+    #define IXc(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W ? idx[(j) * 24 + (i)] : 0)
+    int cnt[16] = {0}, inside[16] = {0}, outline = 0;
+    memset(fill, 0, 16 * sizeof(int));
+    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+        int c = IXc(j, i);
+        if (!c) continue;
+        cnt[c]++;
+        if (IXc(j - 1, i) && IXc(j + 1, i) && IXc(j, i - 1) && IXc(j, i + 1)) inside[c]++;
+    }
+    for (int c = 1; c < 16; c++) if (cnt[c] && kind[c] == 3) outline = 1;
+    if (*interior) fill[*interior] = 1;
+    if (!outline) return;
+    for (int c = 1; c < 16; c++)
+        if (cnt[c] && kind[c] != 3 && inside[c] * 100 >= cnt[c] * 85) { fill[c] = 1; kind[c] = 0; }
+    if (!*interior || !cnt[*interior]) for (int c = 1; c < 16; c++) if (fill[c] && cnt[c]) { *interior = c; break; }
+    #undef IXc
+}
+
+/* the letter's own ink box: the box of everything, less what an outline or drop shadow adds */
+static int ink_box(const u8 *idx, int W, int h, const int kind[16], const int kdx[16], const int kdy[16], int b[4]) {
+    int x0 = 99, x1 = -1, y0 = 99, y1 = -1, used[16] = {0};
+    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (IX(j, i)) {
+        used[IX(j, i)] = 1;
+        if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j;
+    }
+    if (x1 < 0) return 0;
+    int l = 0, r = 0, t = 0, bo = 0;
+    for (int c = 1; c < 16; c++) {
+        if (!used[c]) continue;
+        if (kind[c] == 3) l = r = t = bo = 1;
+        if (kind[c] == 2) { if (kdx[c] > 0) r = 1; if (kdx[c] < 0) l = 1; if (kdy[c] > 0) bo = 1; if (kdy[c] < 0) t = 1; }
+    }
+    if (x1 - x0 >= 2) { x0 += l; x1 -= r; }
+    if (y1 - y0 >= 2) { y0 += t; y1 -= bo; }
+    b[0] = x0; b[1] = y0; b[2] = x1; b[3] = y1;
+    return 1;
+}
+
+static int is_cjk(unsigned u) { return (u >= 0x3041 && u <= 0x30FA) || (u >= 0x4E00 && u <= 0x9FFF); }
+static int is_tall_latin(unsigned u) { return u < 128 && u && strchr("ABDEFHIKLMNPRTUVWXYZbdfhklt14", (int)u); }
+static int on_baseline_latin(unsigned u) { return u < 128 && u && (isalnum((int)u) && !strchr("gjpqyQ", (int)u)); }
+
+/* size and baseline samples of one glyph */
+static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u) {
+    int interior, kind[16], kdx[16], kdy[16], b[4];
+    float box[4];
+    int fill[16];
+    font_rules(f, &interior, kind, kdx, kdy);
+    cell_fill(idx, W, h, &interior, kind, fill);
+    if (!ink_box(idx, W, h, kind, kdx, kdy, b)) return;
+    {   /* stroke width: the shorter of the median horizontal / vertical runs of the letter's pixels */
+        int hr[64], vr[64], nh = 0, nv = 0;
+        #define LET(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W && idx[(j) * 24 + (i)] && (kind[idx[(j) * 24 + (i)]] <= 1 || fill[idx[(j) * 24 + (i)]]))
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (LET(j, i) && !LET(j, i - 1)) { int k = i; while (LET(j, k)) k++; if (nh < 64) hr[nh++] = k - i; }
+        for (int i = 0; i < W; i++) for (int j = 0; j < h; j++) if (LET(j, i) && !LET(j - 1, i)) { int k = j; while (LET(k, i)) k++; if (nv < 64) vr[nv++] = k - j; }
+        #undef LET
+        if (nh >= 2 && nv >= 2) {
+            float fh[64], fv[64];
+            for (int k = 0; k < nh; k++) fh[k] = (float)hr[k];
+            for (int k = 0; k < nv; k++) fv[k] = (float)vr[k];
+            float mh = medianf(fh, nh), mv = medianf(fv, nv);
+            push_sample(f->st_s, &f->st_n, mh < mv ? mh : mv);
+        }
+    }
+    int fnt = kanji_hd_box(u, box);
+    if (!fnt) return;
+    int t = fnt - 1;
+    float ink_h = (float)(b[3] - b[1] + 1), gh = box[3] - box[1];
+    if (ink_h < 4 || gh <= 0) return;
+    int tall = t == 0 ? is_tall_latin(u) : (u >= 0x4E00 && u <= 0x9FFF);
+    int any = t == 0 ? on_baseline_latin(u) : is_cjk(u);
+    /* size: from letters of full height; until one is seen, capitals and digits (a lowercase letter's
+     * height says little: the pixel fonts' x-height differs from the HD font's) */
+    int sized = t == 0 ? (u < 128 && (isupper((int)u) || isdigit((int)u))) : any;
+    if (tall || (sized && !f->em_tall[t])) {
+        if (tall && !f->em_tall[t]) f->em_n[t] = 0;     /* better samples from now on */
+        if (tall) f->em_tall[t] = 1;
+        push_sample(f->em_s[t], &f->em_n[t], ink_h / gh);
+    }
+    if (any && f->em_n[t]) {
+        float em = medianf(f->em_s[t], f->em_n[t]);
+        push_sample(f->bl_s[t], &f->bl_n[t], (float)(b[3] + 1) + box[1] * em);
+        /* width: letters of some width only (an 'i' or 'l' says little) */
+        float hw = (box[2] - box[0]) * em, iw = (float)(b[2] - b[0] + 1);
+        if (t == 0 && hw >= 3 && iw >= 4 && !strchr("iljIJ1fr", (int)u)) push_sample(f->wf_s, &f->wf_n, iw / hw);
+    }
+}
+
+/* publish the font's size / baseline / rules; 1 = they changed enough for the glyphs to be redrawn */
+static int font_publish(GFont *f) {
+    int interior, kind[16], kdx[16], kdy[16], changed = 0;
+    int sig = font_rules(f, &interior, kind, kdx, kdy);
+    if (sig != f->sig) { f->sig = sig; changed = 1; }
+    for (int t = 0; t < 2; t++) {
+        float em = f->em_n[t] ? medianf(f->em_s[t], f->em_n[t]) : 0;
+        float bl = f->bl_n[t] ? medianf(f->bl_s[t], f->bl_n[t]) : 0;
+        if (em > 0 && (f->em[t] <= 0 || fabsf(em - f->em[t]) > 0.02f * f->em[t])) { f->em[t] = em; changed = 1; }
+        if (f->bl_n[t] && (f->base[t] == 0 || fabsf(bl - f->base[t]) > 0.2f)) { f->base[t] = bl; changed = 1; }
+    }
+    if (f->wf_n >= 3) {
+        float wf = medianf(f->wf_s, f->wf_n);
+        wf = wf < 0.7f ? 0.7f : wf > 1.35f ? 1.35f : wf;
+        if (fabsf(wf - f->wfac) > 0.03f) { f->wfac = wf; changed = 1; }
+    }
+    if (f->st_n) {
+        float st = medianf(f->st_s, f->st_n);
+        if (fabsf(st - f->stroke) > 0.25f) { f->stroke = st; changed = 1; }
+    }
+    if (changed) f->ver++;
+    return changed;
+}
+
+/* stem width (cell pixels) of the HD Latin font at em cell pixels per em: its 'l' measured */
+static float hd_stem(float em, int light) {
+    static float last_em = -1, last = 0; static int last_light = -1;
+    if (em == last_em && light == last_light) return last;
+    int K = 8, W = 8, H = 24;
+    u8 *c = (u8 *)malloc((size_t)W * K * H * K);
+    float w = 0;
+    if (kanji_hd_draw('l', K, W, H, W * 0.5f, H * 0.75f, em, 1.0f, 99.0f, light, c)) {
+        int y = (int)(H * 0.75f * K - em * 0.3f * K), n = 0;
+        for (int x = 0; x < W * K; x++) n += c[y * W * K + x] >= 128;
+        w = (float)n / K;
+    }
+    free(c);
+    last_em = em; last = w; last_light = light;
+    return w;
+}
+
+/* one glyph cell (W x h palette indices, idx[j * 24 + i]) drawn as an HD cell at K x into out
+ * (one palette index per pixel, row stride ostride), with its font's size, baseline and colour rules.
+ * 0 = not done (out untouched). */
+static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u8 *out, int ostride) {
+    int interior, kind[16], kdx[16], kdy[16], b[4], cnt[16] = {0};
+    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (IX(j, i)) cnt[IX(j, i)]++;
+    font_rules(f, &interior, kind, kdx, kdy);
+    if (!interior || !cnt[interior]) {   /* a cell without the font's fill colour: its commonest colour */
+        int m = 0;
+        for (int c = 1; c < 16; c++) if (cnt[c] > cnt[m]) m = c;
+        if (!m) return 0;
+        if (interior != m) { kind[m] = 0; interior = m; }
+    }
+    int fill[16], rowc[16], nfill = 0;
+    cell_fill(idx, W, h, &interior, kind, fill);
+    for (int c = 1; c < 16; c++) nfill += fill[c] && cnt[c];
+    for (int j = 0; j < h; j++) {   /* the fill colour of each row: its commonest fill colour */
+        int rc[16] = {0}, m = 0;
+        for (int i = 0; i < W; i++) { int c = idx[j * 24 + i]; if (c && fill[c]) rc[c]++; }
+        for (int c = 1; c < 16; c++) if (rc[c] > rc[m]) m = c;
+        rowc[j] = m;
+    }
+    for (int pass = 0; pass < 2; pass++)   /* rows without any: the nearest row's */
+        for (int j = 0; j < h; j++) if (!rowc[j]) {
+            for (int d = 1; d < h && !rowc[j]; d++) {
+                if (j - d >= 0 && rowc[j - d]) rowc[j] = rowc[j - d];
+                else if (j + d < h && rowc[j + d]) rowc[j] = rowc[j + d];
+            }
+            if (!rowc[j]) rowc[j] = interior;
+        }
+    if (!ink_box(idx, W, h, kind, kdx, kdy, b)) return 0;
+    float box[4];
+    int fnt = kanji_hd_box(u, box);
+    if (!fnt) return 0;
+    int t = fnt - 1;
+    float ink_h = (float)(b[3] - b[1] + 1), ink_w = (float)(b[2] - b[0] + 1);
+    float em = f->em[t] > 0 ? f->em[t] : ink_h / (box[3] - box[1]);       /* nothing learnt yet: this glyph's own */
+    float base = f->base[t] != 0 ? f->base[t] : (float)(b[3] + 1) + box[1] * em;
+    int PW = W * K, PH = h * K;
+    u8 *cov = (u8 *)malloc((size_t)PW * PH);
+    /* width: each letter as wide as the game's (within limits around the font's own ratio), so the
+     * gaps between letters stay as in the game */
+    float wfac = 1.0f;
+    if (t == 0 && f->wfac > 0) {
+        float hw = (box[2] - box[0]) * em;
+        wfac = hw > 0 ? ink_w / hw : f->wfac;
+        float lo = f->wfac * 0.85f, hi = f->wfac * 1.45f;
+        if (hi < 1.0f) hi = 1.0f;
+        if (hi > 1.4f) hi = 1.4f;
+        if (wfac < lo) wfac = lo;
+        if (wfac > hi) wfac = hi;
+    }
+    int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
+    if (!kanji_hd_draw(u, K, W, h, b[0] + ink_w * 0.5f, base, em, wfac, ink_w + 1.5f, light, cov)) { free(cov); return 0; }
+    if (f->stroke > 0 && t == 0) {
+        /* as bold as the game's letters: the HD font's stem ('l' at this size) against the cells' strokes */
+        int rad = (int)floorf((f->stroke - hd_stem(em, light)) * 0.5f * K + 0.5f);
+        if (rad > K / 2) rad = K / 2;
+        if (rad >= 1) {
+            u8 *d = (u8 *)malloc((size_t)PW * PH);
+            for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+                int m = 0;
+                for (int dy = -rad; dy <= rad && m < 255; dy++) for (int dx = -rad; dx <= rad; dx++) {
+                    if (dx * dx + dy * dy > rad * rad) continue;
+                    int xx = X + dx, yy = Y + dy;
+                    if (xx >= 0 && yy >= 0 && xx < PW && yy < PH && cov[yy * PW + xx] > m) m = cov[yy * PW + xx];
+                }
+                d[Y * PW + X] = (u8)m;
+            }
+            free(cov); cov = d;
+        }
+    }
+    #define G(X, Y) (((X) >= 0 && (Y) >= 0 && (X) < PW && (Y) < PH) && cov[(Y) * PW + (X)] >= 128)
+    for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+        int v = 0;
+        if (G(X, Y)) {
+            v = nfill > 1 ? rowc[Y / K] : interior;
+            /* lit / dark sides: half a native pixel (the smooth strokes are thinner than the cell's 2-pixel ones) */
+            for (int c = 1; c < 16; c++) if (cnt[c] && kind[c] == 1 && !G(X - kdx[c] * K / 2, Y - kdy[c] * K / 2)) { v = c; break; }
+        } else {
+            for (int c = 1; c < 16; c++) if (cnt[c] && kind[c] == 2 && G(X - kdx[c] * K, Y - kdy[c] * K)) { v = c; break; }
+            for (int c = 1; c < 16 && !v; c++) if (cnt[c] && kind[c] == 3) {   /* within one native pixel of the glyph */
+                for (int dy = -K; dy <= K && !v; dy += 2) for (int dx = -K; dx <= K && !v; dx += 2)
+                    if (dx * dx + dy * dy <= K * K && G(X + dx, Y + dy)) v = c;
+            }
+        }
+        out[(size_t)Y * ostride + X] = (u8)v;
+    }
+    #undef G
+    free(cov);
+    return 1;
+}
+#undef IX
+#undef IN
+
+/* ------------------------------------------------------------------ font images */
+/* font sheets the game draws text from directly (a grid of characters in ASCII order) */
+/* (vx, vy: where the game puts it in VRAM, to find it again in a state saved by an older build) */
+static const struct { u64 img; int w, h, cw, ch, cols, rows, first, vx, vy; } FONT_SHEETS[] = {
+    { 0xef5fa44ec097145aull, 64, 88, 8, 12, 32, 3, 0x21, 960, 256 },   /* STAY.BIN: names, numbers, menu text (8x12 cells) */
+};
+/* rows of characters inside a picture sheet (UI art with a small font in a corner): each character
+ * is drawn as its own sprite, so a sprite inside the row is drawn from the row redrawn */
+static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx, vy; } FONT_ROWS[] = {
+    { 0xfea4ed34494f51c2ull, 128, 256, 256, 144, 8, 8, "0123456789ABCDEF/", 896, 0 },   /* STAY.BIN UI: battle panel numbers */
+};
+#define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
+#define NROW ((int)(sizeof FONT_ROWS / sizeof FONT_ROWS[0]))
+
+static void read_texels(int x, int y, int tx, int ty, int tw, int th, u8 *out) {   /* 4-bit image at x,y (words) */
+    for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) {
+        int u = tx + i;
+        out[j * tw + i] = (u8)((g_vram[((y + ty + j) & 511) * VRAM_W + ((x + u / 4) & 1023)] >> ((u & 3) * 4)) & 15);
+    }
+}
+static void cell_of(const Ent *e, int cx, int cy, int cw, int ch, u8 idx[16 * 24]) {   /* a cell of the area, stride 24 */
+    for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) idx[j * 24 + i] = e->src[(cy + j) * e->sw + cx + i];
+}
+/* the cells of an entry: glyph = itself; sheet = its grid; row = its characters */
+static int ent_cells(const Ent *e, int *cw, int *ch) {
+    if (e->kind == 0) { *cw = e->sw; *ch = e->sh; return 1; }
+    if (e->kind == 1) { *cw = FONT_SHEETS[e->def].cw; *ch = FONT_SHEETS[e->def].ch; return FONT_SHEETS[e->def].cols * FONT_SHEETS[e->def].rows; }
+    *cw = FONT_ROWS[e->def].cw; *ch = FONT_ROWS[e->def].ch; return (int)strlen(FONT_ROWS[e->def].chars);
+}
+static void cell_pos(const Ent *e, int n, int *cx, int *cy, unsigned *u) {
+    if (e->kind == 0) { *cx = *cy = 0; *u = (unsigned)e->def; return; }
+    if (e->kind == 1) {
+        int cols = FONT_SHEETS[e->def].cols;
+        *cx = (n % cols) * FONT_SHEETS[e->def].cw; *cy = (n / cols) * FONT_SHEETS[e->def].ch; *u = (unsigned)(FONT_SHEETS[e->def].first + n);
+        return;
+    }
+    *cx = n * FONT_ROWS[e->def].cw; *cy = 0; *u = (unsigned char)FONT_ROWS[e->def].chars[n];
+}
+/* learn an entry's cells into its font (colours first: the size rules need them) */
+static void ent_learn(Ent *e) {
+    int cw, ch, n = ent_cells(e, &cw, &ch);
+    static u8 idx[16 * 24];
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < n; k++) {
+            int cx, cy; unsigned u;
+            cell_pos(e, k, &cx, &cy, &u);
+            if (cx + cw > e->sw || cy + ch > e->sh) continue;
+            cell_of(e, cx, cy, cw, ch, idx);
+            if (pass == 0) font_learn_colours(e->f, idx, cw, ch);
+            else font_learn_metrics(e->f, idx, cw, ch, u);
+        }
+}
+/* the HD pixels of an entry at the current scale; 0 = nothing drawn (the game's pixels are used) */
+static int ent_make(Ent *e) {
+    int K = s_K, PW = e->sw * K, PH = e->sh * K, cw, ch, n = ent_cells(e, &cw, &ch), done = 0;
+    u8 *px = (u8 *)calloc((size_t)PW * PH, 1);
+    if (e->kind != 0)   /* sheets and rows: the game's pixels enlarged under the redrawn characters */
+        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) px[(size_t)Y * PW + X] = e->src[(Y / K) * e->sw + X / K];
+    static u8 idx[16 * 24];
+    u8 *tmp = (u8 *)malloc((size_t)cw * K * ch * K);
+    for (int k = 0; k < n; k++) {
+        int cx, cy; unsigned u;
+        cell_pos(e, k, &cx, &cy, &u);
+        if (cx + cw > e->sw || cy + ch > e->sh || u <= ' ') continue;
+        cell_of(e, cx, cy, cw, ch, idx);
+        memset(tmp, 0, (size_t)cw * K * ch * K);
+        if (!cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K)) continue;
+        for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);
+        done++;
+    }
+    free(tmp);
+    if (!done) { free(px); return 0; }
+    int same = e->px && e->K == K;
+    free(e->px); e->px = px; e->K = K; e->ver = e->f->ver;
+    if (same && e->gen == s_gen && s_atlas) { hw_text_flush(); atlas_upload(e); }   /* redrawn in place */
+    else e->gen = 0;
+    return 1;
+}
+
+/* a glyph cell upload: its entry (made the first time this cell content is seen) */
+static void glyph_add(u64 img, unsigned u, int x, int y, int w, int h) {
+    int W = w * 4;
+    if (W > 24 || h > 16 || u <= ' ') return;
+    for (Ent *e = ent_first(img); e; e = e->next_same) if (e->kind == 0) return;
+    Ent *e = ent_add(img, 0, 0, W, h, 0, (int)u);
+    read_texels(x, y, 0, 0, W, h, e->src);
+    e->f = gfont(W, h);
+    ent_learn(e);
+    font_publish(e->f);
+    if (TRACE) rt_log("[ht] glyph U+%04X cell %dx%d em %.2f base %.2f width %.2f stroke %.2f", u, W, h, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke);
+}
+/* a known font image: its entries */
+static int fontimg_add(u64 img, int x, int y, int w, int h) {
+    int found = 0;
+    for (int f = 0; f < NSHEET; f++) if (FONT_SHEETS[f].img == img && FONT_SHEETS[f].w == w && FONT_SHEETS[f].h == h) {
+        found = 1;
+        if (ent_first(img)) continue;
+        Ent *e = ent_add(img, 0, 0, w * 4, h, 1, f);
+        read_texels(x, y, 0, 0, w * 4, h, e->src);
+        e->f = gfont(1000 + f, FONT_SHEETS[f].ch);
+        ent_learn(e); font_publish(e->f);
+        rt_log("[ht] font sheet %016llx: em %.2f, baseline %.2f, width %.2f, stroke %.2f", (unsigned long long)img, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke);
+    }
+    for (int f = 0; f < NROW; f++) if (FONT_ROWS[f].img == img && FONT_ROWS[f].w == w && FONT_ROWS[f].h == h) {
+        found = 1;
+        int have = 0;
+        for (Ent *e = ent_first(img); e; e = e->next_same) if (e->kind == 2 && e->def == f) have = 1;
+        if (have) continue;
+        int n = (int)strlen(FONT_ROWS[f].chars);
+        Ent *e = ent_add(img, FONT_ROWS[f].x, FONT_ROWS[f].y, n * FONT_ROWS[f].cw, FONT_ROWS[f].ch, 2, f);
+        read_texels(x, y, FONT_ROWS[f].x, FONT_ROWS[f].y, e->sw, e->sh, e->src);
+        e->f = gfont(2000 + f, FONT_ROWS[f].ch);
+        ent_learn(e); font_publish(e->f);
+        rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0]);
+    }
+    return found;
+}
+static int fontimg_dims(int w, int h) {
+    for (int f = 0; f < NSHEET; f++) if (FONT_SHEETS[f].w == w && FONT_SHEETS[f].h == h) return 1;
+    for (int f = 0; f < NROW; f++) if (FONT_ROWS[f].w == w && FONT_ROWS[f].h == h) return 1;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ VRAM events */
+void ht_on_upload(int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0 || x + w > VRAM_W || y + h > VRAM_H) { reg_drop(x, y, w, h); return; }
+    reg_drop(x, y, w, h);
+    if (!s_on) return;
+    if (is_glyph_cell(w, h) && s_pending && g_vblank_count - s_pending_vb < 2) {
+        u64 img = fnv_rect(x, y, w, h);
+        glyph_add(img, s_pending, x, y, w, h);
+        reg_add(x, y, w, h, img, s_pending);
+        s_pending = 0;
+        return;
+    }
+    if (fontimg_dims(w, h)) {   /* only images of a known font image's size are hashed */
+        u64 img = fnv_rect(x, y, w, h);
+        if (fontimg_add(img, x, y, w, h)) reg_add(x, y, w, h, img, 0);
+    }
+}
+void ht_on_write(int x, int y, int w, int h) { reg_drop(x, y, w, h); }
+void ht_on_copy(int sx, int sy, int dx, int dy, int w, int h) {
+    /* regions wholly inside the source move along */
+    Region mv[32]; int n = 0;
+    if (s_nreg && blk_any(sx, sy, w, h))
+        for (int i = 0; i < s_nreg && n < 32; i++) {
+            Region *r = &s_reg[i];
+            if (r->x >= sx && r->y >= sy && r->x + r->w <= sx + w && r->y + r->h <= sy + h) mv[n++] = *r;
+        }
+    reg_drop(dx, dy, w, h);
+    for (int i = 0; i < n; i++) reg_add(mv[i].x - sx + dx, mv[i].y - sy + dy, mv[i].w, mv[i].h, mv[i].img, mv[i].u);
+}
+/* VRAM replaced (state load, resync): regions whose texels are still there are kept, and their
+ * entries made if this session has not seen them (a state saved with text on screen) */
+void ht_on_reset(void) {
+    s_idx_dirty = 1;
+    for (int i = s_nreg - 1; i >= 0; i--) {
+        Region *r = &s_reg[i];
+        if (!r->ndmg && fnv_rect(r->x, r->y, r->w, r->h) != r->img) { reg_del(i); continue; }
+        if (!s_on || r->ndmg) continue;
+        if (r->u) glyph_add(r->img, r->u, r->x, r->y, r->w, r->h);
+        else fontimg_add(r->img, r->x, r->y, r->w, r->h);
+    }
+    if (!s_on) return;
+    /* font images at their usual place that no region knows (a state from an older build) */
+    for (int k = 0; k < NSHEET + NROW; k++) {
+        int x = k < NSHEET ? FONT_SHEETS[k].vx : FONT_ROWS[k - NSHEET].vx, y = k < NSHEET ? FONT_SHEETS[k].vy : FONT_ROWS[k - NSHEET].vy;
+        int w = k < NSHEET ? FONT_SHEETS[k].w : FONT_ROWS[k - NSHEET].w, h = k < NSHEET ? FONT_SHEETS[k].h : FONT_ROWS[k - NSHEET].h;
+        int known = 0;
+        for (int i = 0; i < s_nreg && !known; i++) known = s_reg[i].x == x && s_reg[i].y == y && s_reg[i].w == w && s_reg[i].h == h;
+        if (known) continue;
+        u64 img = fnv_rect(x, y, w, h);
+        if (fontimg_add(img, x, y, w, h)) reg_add(x, y, w, h, img, 0);
+    }
+}
+
+/* ------------------------------------------------------------------ drawing */
+int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {
+    (void)clut;
+    if (!s_on || !s_nreg || ((tp >> 7) & 3) != 0) return 0;   /* text is 4-bit */
+    int bx = (tp & 15) * 64, by = ((tp >> 4) & 1) * 256;
+    int x0 = bx + umin / 4, x1 = bx + umax / 4, y0 = by + vmin, y1 = by + vmax;
+    if (x0 < 0 || y0 < 0 || x0 >= VRAM_W || y0 >= VRAM_H || !s_blk[y0 >> 6][x0 >> 6]) return 0;
+    if (s_idx_dirty) idx_build();
+    const Region *r = NULL;
+    int b = (y0 >> 6) * 16 + (x0 >> 6);
+    for (int j = s_bstart[b]; j < s_bstart[b + 1]; j++) {
+        const Region *q = &s_reg[s_blist[j]];
+        if (x0 >= q->x && x1 < q->x + q->w && y0 >= q->y && y1 < q->y + q->h) {
+            for (int d = 0; d < q->ndmg; d++)
+                if (x0 < q->dmg[d][2] && q->dmg[d][0] <= x1 && y0 < q->dmg[d][3] && q->dmg[d][1] <= y1) return 0;
+            r = q;
+            break;
+        }
+    }
+    if (!r) return 0;
+    int ou = (r->x - bx) * 4, ov = r->y - by;           /* the image's origin in the page, in texels */
+    int u0 = umin - ou, v0 = vmin - ov, u1 = umax - ou, v1 = vmax - ov;
+    Ent *e = ent_first(r->img);
+    for (; e; e = e->next_same)
+        if (u0 >= e->sx && u1 < e->sx + e->sw && v0 >= e->sy && v1 < e->sy + e->sh) break;
+    if (!e) return 0;
+    if (!e->px || e->K != s_K || e->ver != e->f->ver) {   /* first use, other scale, or its font settled more */
+        if (e->px && e->ver != e->f->ver && TRACE) rt_log("[ht] redraw %016llx (font settled)", (unsigned long long)e->img);
+        if (!ent_make(e)) { e->ver = e->f->ver; e->K = s_K; return 0; }
+    }
+    if (!e->px) return 0;
+    if (!ensure_atlas()) return 0;
+    if (e->gen != s_gen) {
+        if (!atlas_alloc(e->sw * e->K, e->sh * e->K, &e->ax, &e->ay)) return 0;
+        e->gen = s_gen; atlas_upload(e); s_loads++;
+    }
+    out[0] = (u32)e->ax | ((u32)e->ay << 16);
+    out[1] = (u32)e->K;
+    out[2] = ((u32)(ou + e->sx) & 0xFFFF) | ((u32)(ov + e->sy) << 16);
+    out[3] = (u32)e->sw | ((u32)e->sh << 16);
+    s_hits++;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ settings, state, stats */
+void ht_configure(int on) {
+    if (on != s_on) hw_text_flush();
+    s_on = on;
+}
+void ht_set_scale(int scale) {
+    if (scale < 2) scale = 2;
+    if (scale > 16) scale = 16;
+    if (scale == s_K) return;
+    s_K = scale;
+    atlas_clear();   /* entries are made again at the new size when drawn */
+}
+void ht_stats(char *buf, int n) {
+    snprintf(buf, (size_t)n, "%d text images, %d drawn, %d loaded", s_all_n, s_hits, s_loads);
+}
+/* save states: where the text images are (and which character each glyph cell is), so a state
+ * loaded with text on screen shows it in HD. Optional trailing section "HTX1"; other sections
+ * (older builds) are ignored. */
+void hd_state(StateIO *s) {
+    if (s->err) return;
+    if (!s->load) {
+        u32 magic = 0x31585448u, n = (u32)s_nreg;
+        ST(s, magic); ST(s, n);
+        for (int i = 0; i < s_nreg; i++) ST(s, s_reg[i]);
+        return;
+    }
+    u32 magic = 0, n = 0;
+    s_nreg = 0; memset(s_blk, 0, sizeof s_blk); s_idx_dirty = 1;
+    if (fread(&magic, 4, 1, s->f) != 1 || magic != 0x31585448u || fread(&n, 4, 1, s->f) != 1) return;
+    for (u32 i = 0; i < n; i++) {
+        Region r;
+        if (fread(&r, sizeof r, 1, s->f) != 1) break;
+        if (s_nreg < MAX_REG) { s_reg[s_nreg++] = r; blk_mark(&r, 1); }
+    }
+}

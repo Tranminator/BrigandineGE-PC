@@ -438,6 +438,43 @@ void vgl_upload(const uint32_t *argb, int w, int h) {
 
 void vgl_use_texture(unsigned tex, int w, int h) { s_ext = tex; s_ext_w = w; s_ext_h = h; }
 
+/* Shown smaller than it is rendered (an 8x image in a smaller window): each window pixel is the
+ * average of the whole area it covers (bilinear taps spread over its footprint, each one 2x2 texels). The display shaders
+ * are made for enlarging: one tap per pixel there skips most of the image, which comes out jagged
+ * and speckled. */
+static const char SH_DOWN[] = BUILTIN_HEAD
+    "void main() {\n"
+    "  vec2 fp = InputSize / OutputSize;\n"
+    /* each bilinear tap averages a 2x2 texel square: one per 2 texels of the footprint */
+    "  ivec2 n = ivec2(clamp(ceil(fp * 0.5), vec2(1.0), vec2(4.0)));\n"
+    "  vec3 acc = vec3(0.0);\n"
+    "  for (int j = 0; j < n.y; j++) for (int i = 0; i < n.x; i++) {\n"
+    "    vec2 o = (vec2(float(i), float(j)) + 0.5) / vec2(n) - 0.5;\n"
+    "    acc += texture(Texture, vTex + o * fp / TextureSize).rgb;\n"
+    "  }\n"
+    "  FragColor = vec4(acc / float(n.x * n.y), 1.0);\n"
+    "}\n" BUILTIN_TAIL;
+static GLuint s_down; static GLint d_mvp, d_tex, d_texsize, d_insize, d_outsize;
+static int down_ready(void) {
+    if (s_down) return 1;
+    char err[512];
+    GLuint vs = compile_stage(GL_VERTEX_SHADER, SH_DOWN, err, sizeof err);
+    GLuint fs = vs ? compile_stage(GL_FRAGMENT_SHADER, SH_DOWN, err, sizeof err) : 0;
+    if (!vs || !fs) { if (vs) glDeleteShader(vs); rt_log("[gl] downscale shader: %s", err); return 0; }
+    GLuint p = glCreateProgram();
+    glAttachShader(p, vs); glAttachShader(p, fs);
+    glBindAttribLocation(p, 0, "VertexCoord"); glBindAttribLocation(p, 1, "TexCoord"); glBindAttribLocation(p, 2, "COLOR");
+    glLinkProgram(p);
+    glDeleteShader(vs); glDeleteShader(fs);
+    GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) { glDeleteProgram(p); return 0; }
+    s_down = p;
+    d_mvp = glGetUniformLocation(p, "MVPMatrix"); d_tex = glGetUniformLocation(p, "Texture");
+    d_texsize = glGetUniformLocation(p, "TextureSize"); d_insize = glGetUniformLocation(p, "InputSize");
+    d_outsize = glGetUniformLocation(p, "OutputSize");
+    return 1;
+}
+
 void vgl_draw(int dx, int dy, int dw, int dh) {
     int ow, oh;
     SDL_GL_GetDrawableSize(s_win, &ow, &oh);
@@ -451,21 +488,33 @@ void vgl_draw(int dx, int dy, int dw, int dh) {
     int iw = s_ext ? s_ext_w : s_img_w, ih = s_ext ? s_ext_h : s_img_h;
     if (!iw || !s_prog || dw <= 0 || dh <= 0) return;
     glViewport(dx, oh - dy - dh, dw, dh);
-    glUseProgram(s_prog);
     static const GLfloat mvp[16] = { 2, 0, 0, 0,  0, 2, 0, 0,  0, 0, -1, 0,  -1, -1, 0, 1 };
-    glUniformMatrix4fv(u_mvp, 1, 0, mvp);
-    glUniform1i(u_tex, 0);
-    glUniform2f(u_texsize, (GLfloat)tw, (GLfloat)th);
-    glUniform2f(u_insize, (GLfloat)iw, (GLfloat)ih);
-    glUniform2f(u_outsize, (GLfloat)dw, (GLfloat)dh);
-    glUniform1i(u_fc, (GLint)s_frame_count++);
-    glUniform1i(u_fd, 1);
-    for (int i = 0; i < s_npar; i++) if (s_par[i].loc >= 0) glUniform1f(s_par[i].loc, s_par[i].value);
+    int down = (iw > dw * 1.05f || ih > dh * 1.05f) && down_ready();
+    if (down) {
+        glUseProgram(s_down);
+        glUniformMatrix4fv(d_mvp, 1, 0, mvp);
+        glUniform1i(d_tex, 0);
+        glUniform2f(d_texsize, (GLfloat)tw, (GLfloat)th);
+        glUniform2f(d_insize, (GLfloat)iw, (GLfloat)ih);
+        glUniform2f(d_outsize, (GLfloat)dw, (GLfloat)dh);
+        s_frame_count++;
+    } else {
+        glUseProgram(s_prog);
+        glUniformMatrix4fv(u_mvp, 1, 0, mvp);
+        glUniform1i(u_tex, 0);
+        glUniform2f(u_texsize, (GLfloat)tw, (GLfloat)th);
+        glUniform2f(u_insize, (GLfloat)iw, (GLfloat)ih);
+        glUniform2f(u_outsize, (GLfloat)dw, (GLfloat)dh);
+        glUniform1i(u_fc, (GLint)s_frame_count++);
+        glUniform1i(u_fd, 1);
+        for (int i = 0; i < s_npar; i++) if (s_par[i].loc >= 0) glUniform1f(s_par[i].loc, s_par[i].value);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, src);
-    if (s_ext) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, s_linear ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, s_linear ? GL_LINEAR : GL_NEAREST);
+    if (s_ext || down) {
+        int lin = down || s_linear;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, lin ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, lin ? GL_LINEAR : GL_NEAREST);
     }
     glBindVertexArray(s_vao);
     glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
@@ -477,6 +526,7 @@ void vgl_draw(int dx, int dy, int dw, int dh) {
     glVertexAttrib4f(2, 1, 1, 1, 1);                 /* COLOR */
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glUseProgram(0);
+    if (down && !s_ext) apply_filter();
     glViewport(0, 0, ow, oh);
 }
 
@@ -492,7 +542,24 @@ int vgl_read_pixels(uint32_t *argb, int w, int h) {
     return 1;
 }
 
-void vgl_swap(void) { SDL_GL_SwapWindow(s_win); }
+/* debug (BRIG_GPUTIME): GPU time of each frame (timer queries, read a few frames late), logged per second */
+static void gpu_time_frame(void) {
+    static int on = -1, cur, started, n; static GLuint q[4]; static double sum, mx; static Uint64 t0;
+    if (on < 0) { on = getenv("BRIG_GPUTIME") != NULL; if (on) glGenQueries(4, q); }
+    if (!on) return;
+    if (started) glEndQuery(GL_TIME_ELAPSED);
+    int old = (cur + 1) & 3;
+    if (started >= 4) {
+        GLint avail = 0; glGetQueryObjectiv(q[old], GL_QUERY_RESULT_AVAILABLE, &avail);
+        if (avail) { GLuint64 ns = 0; glGetQueryObjectui64v(q[old], GL_QUERY_RESULT, &ns); double ms = ns / 1e6; sum += ms; if (ms > mx) mx = ms; n++; }
+    }
+    cur = (cur + 1) & 3;
+    glBeginQuery(GL_TIME_ELAPSED, q[cur]); if (started < 4) started++;
+    Uint64 t = SDL_GetTicks64();
+    if (!t0) t0 = t;
+    if (t - t0 >= 1000 && n) { rt_log("[gputime] avg %.2f ms max %.2f ms (%d frames)", sum / n, mx, n); sum = mx = 0; n = 0; t0 = t; }
+}
+void vgl_swap(void) { gpu_time_frame(); SDL_GL_SwapWindow(s_win); }
 
 int vgl_shader_count(void) { return s_nsh; }
 const char *vgl_shader_name(int i) { return i >= 0 && i < s_nsh ? s_sh[i].name : ""; }

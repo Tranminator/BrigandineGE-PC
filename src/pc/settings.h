@@ -17,6 +17,7 @@ typedef struct {
     int fullscreen;               /* 0 = window, 1 = fullscreen (desktop resolution) */
     int window_scale;             /* window size: 1..4 x 320x240 */
     int widescreen;               /* 0 = off, 1 = 16:9, 2 = 16:10 (hardware renderer, screens that support it) */
+    int hd_text;                  /* 1 = text redrawn with a vector font (hardware renderer, hdtext.c) */
 } Settings;
 extern Settings g_settings;
 

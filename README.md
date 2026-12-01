@@ -111,7 +111,7 @@ Saved to `~/Library/Application Support/PortGamePC/Brigandine/settings.cfg` (Win
 Environment variables `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (percent),
 `BRIG_VSYNC` (0/1), `BRIG_FRAMESKIP` (0–4) and `BRIG_FAST_LOAD` (0/1) override the file.
 
-Debug env vars: `BRIG_TRACE=1` (per-second GPU stats), `BRIG_SHOT_DIR=<dir> BRIG_SHOT_EVERY=<n>`
+Debug env vars: `BRIG_TRACE=1` (per-second GPU stats), `BRIG_GPUTIME=1` (per-second GPU time per frame), `BRIG_HD_TRACE=1` (HD text), `BRIG_SHOT_DIR=<dir> BRIG_SHOT_EVERY=<n>`
 (BMP snapshots), `BRIG_INPUT="frame:hexmask,..."` (scripted pad input), `BRIG_SHOW_VRAM=1`,
 `BRIG_CDTRACE=1` (CD commands), `BRIG_SNDTRACE=1` (libsnd calls + active SPU voices), `BRIG_WAV=<file.wav>`
 (record audio output), `BRIG_MUTE_XA=1` (SPU only), `BRIG_REVERB_ONLY=1` (reverb wet signal only), `BRIG_MUTE_SPU=1` (XA only), `BRIG_KEYS="frame:KeyName,..."` (scripted keyboard keys), `BRIG_FAST=1` (unthrottled), `BRIG_SKIP_MOVIES=1`,
@@ -127,6 +127,13 @@ Debug env vars: `BRIG_TRACE=1` (per-second GPU stats), `BRIG_SHOT_DIR=<dir> BRIG
   renderer keeps running underneath as the reference VRAM, so the game logic sees no difference.
   Movies are shown from the software image. Measured cost on an Apple M1: about +1 ms per frame at 4x, +2.5 ms at 8x.
 - Scanline / CRT shaders are designed around 240 lines and look best at Native.
+- **HD text** (2x and up, on by default): the game's text (dialogue, menus, names, numbers, the
+  battle panel's figures) is drawn with a vector font at the internal resolution instead of the dot
+  font. Layout, colours, outlines, shadows and fades stay the game's own: the redrawn letters keep
+  the game's palette indices, and every font gets one letter size, baseline, width and weight learnt
+  from its own glyphs. Sprites, portraits and maps keep their original pixels.
+- When the picture is rendered larger than the window (8x in a small window), it is scaled down with
+  an area filter, so text and edges stay smooth at any window size.
 
 ## Display shaders
 The image is drawn with OpenGL 3.3 through a shader, chosen in `F2` → **Graphics**:
@@ -182,6 +189,10 @@ between this port and emulators.
   (Google Fonts), © The DotGothic16 Project Authors, SIL Open Font License 1.1
   (`assets/fonts/OFL-DotGothic16.txt`). Used to draw the text the English patch renders through the
   PS1 BIOS font.
+- `assets/fonts/PT_Sans-Narrow-Web-Bold.ttf`, `PT_Sans-Narrow-Web-Regular.ttf` — PT Sans Narrow,
+  © ParaType, SIL Open Font License 1.1 (`assets/fonts/OFL-PTSansNarrow.txt`), and
+  `assets/fonts/MPLUS1p-Medium.ttf` — M PLUS 1p, © The M+ Project Authors, SIL Open Font License 1.1
+  (`assets/fonts/OFL-MPLUS1p.txt`). Used for HD text.
 - Dear ImGui (MIT) is fetched by CMake at build time.
 
 ## License

@@ -15,6 +15,7 @@ extern u32 g_vblank_count;
 void hw_text_flush(void);   /* gpu_hw.c: draw queued text primitives (before atlas places are reused) */
 unsigned kanji_sjis_unicode(unsigned sjis);
 int kanji_hd_box(unsigned u, float box[4]);
+void kanji_hd_vext(float *asc, float *desc, int caps);
 int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w, int light, unsigned char *out);
 float kanji_hd_adv(unsigned u);
 
@@ -245,9 +246,10 @@ struct GFont {
     double cnt[16], inter[16][17], uni[16][17];
     float em_s[2][64], bl_s[2][64]; int em_n[2], bl_n[2], em_tall[2];
     float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
-    float wf_s[64]; int wf_n;    /* width samples: the game's letter / the HD letter */
+    float wf_s[64]; int wf_n;    /* width samples: the game's letter width per em unit of the HD letter */
     float em[2], base[2], stroke, wfac;   /* published (0 = none yet) */
     int sig; unsigned ver;
+    int nodesc;                  /* its characters have no descenders (a row of digits / capitals) */
 };
 static GFont s_gf[12];
 static GFont *gfont(int w, int h) {
@@ -428,24 +430,66 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
         push_sample(f->bl_s[t], &f->bl_n[t], (float)(b[3] + 1) + box[1] * em);
         /* width: letters of some width only (an 'i' or 'l' says little) */
         float hw = (box[2] - box[0]) * em, iw = (float)(b[2] - b[0] + 1);
-        if (t == 0 && hw >= 3 && iw >= 4 && !strchr("iljIJ1fr", (int)u)) push_sample(f->wf_s, &f->wf_n, iw / hw);
+        /* (kept per em unit: the size published may be smaller than the one measured) */
+        if (t == 0 && hw >= 3 && iw >= 4 && !strchr("iljIJ1fr", (int)u)) push_sample(f->wf_s, &f->wf_n, iw / (box[2] - box[0]));
     }
 }
 
+/* the HD letters' width against the HD font's own: every font within this (one look) */
+#define WF_LO 0.97f
+#define WF_HI 1.03f
 /* publish the font's size / baseline / rules; 1 = they changed enough for the glyphs to be redrawn */
 static int font_publish(GFont *f) {
     int interior, kind[16], kdx[16], kdy[16], changed = 0;
     int sig = font_rules(f, &interior, kind, kdx, kdy);
     if (sig != f->sig) { f->sig = sig; changed = 1; }
+    /* rows an outline / drop shadow takes above and below the letters */
+    int outline = 0, sh_dn = 0, sh_up = 0;
+    for (int c = 1; c < 16; c++) {
+        if (!(f->cnt[c] > 0) || c == interior) continue;
+        outline |= kind[c] == 3;
+        sh_dn |= kind[c] == 2 && kdy[c] > 0;
+        sh_up |= kind[c] == 2 && kdy[c] < 0;
+    }
+    int pad_t = outline + sh_up, pad_b = outline + sh_dn;
+    /* glyph cells (dialogue, names): a row kept free above and below from the first glyph on, before
+     * the colour rules are sure, so the first letters are not drawn bigger and then shrunk */
+    if (f->w < 1000) { if (pad_t < 1) pad_t = 1; if (pad_b < 1) pad_b = 1; }
+    float wf_unit = f->wf_n >= 3 ? medianf(f->wf_s, f->wf_n) : 0;   /* the game's width, cell px per em unit */
     for (int t = 0; t < 2; t++) {
         float em = f->em_n[t] ? medianf(f->em_s[t], f->em_n[t]) : 0;
         float bl = f->bl_n[t] ? medianf(f->bl_s[t], f->bl_n[t]) : 0;
+        if (t == 0 && em > 0 && f->h > 0) {
+            /* One look for every font (that of the HD font, a bit widened at most): the letters
+             * - fit their cell, ascenders ('d', 'l') and descenders ('g', 'y') whole (a size measured
+             *   from the capitals of a pixel font is too big for the HD font's long ascenders /
+             *   descenders, which the cell then cut off);
+             * - keep the HD font's proportions within WF_LO..WF_HI: a tall narrow pixel font gets
+             *   shorter letters rather than squeezed ones, a wide one is not stretched. */
+            float asc, desc;
+            kanji_hd_vext(&asc, &desc, f->nodesc);
+            /* the rows the letters may use: inside the outline / shadow (for capitals / digits only,
+             * never less than the game's own take: a pad guessed wrong must not shrink them) */
+            float cap, nd;
+            kanji_hd_vext(&cap, &nd, 1);
+            float top = (float)pad_t, bot = (float)(f->h - pad_b);
+            if (f->nodesc && bl > 0 && bl - cap * em < top) top = bl - cap * em;
+            if (bl > 0 && bot < bl) bot = bl;
+            float room = bot - top;
+            if (asc - desc > 0 && room > 0 && em > room / (asc - desc)) em = room / (asc - desc);
+            if (!f->nodesc && wf_unit > 0 && wf_unit / em < WF_LO) em = wf_unit / WF_LO;
+            if (TRACE) rt_log("[ht] font %dx%d: rows %.1f..%.1f, asc %.2f desc %.2f -> em %.2f", f->w, f->h, top, bot, asc, desc, em);
+            if (bl > 0) {   /* the baseline moved as little as needed for both to fit */
+                if (bl - asc * em < top) bl = top + asc * em;
+                if (bl - desc * em > bot) bl = bot + desc * em;
+            }
+        }
         if (em > 0 && (f->em[t] <= 0 || fabsf(em - f->em[t]) > 0.02f * f->em[t])) { f->em[t] = em; changed = 1; }
         if (f->bl_n[t] && (f->base[t] == 0 || fabsf(bl - f->base[t]) > 0.2f)) { f->base[t] = bl; changed = 1; }
     }
-    if (f->wf_n >= 3) {
-        float wf = medianf(f->wf_s, f->wf_n);
-        wf = wf < 0.7f ? 0.7f : wf > 1.35f ? 1.35f : wf;
+    if (wf_unit > 0 && f->em[0] > 0) {
+        float wf = wf_unit / f->em[0];
+        wf = wf < WF_LO ? WF_LO : wf > WF_HI ? WF_HI : wf;
         if (fabsf(wf - f->wfac) > 0.03f) { f->wfac = wf; changed = 1; }
     }
     if (f->st_n) {
@@ -562,9 +606,9 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     if (t == 0 && f->wfac > 0) {
         float hw = (box[2] - box[0]) * em;
         wfac = hw > 0 ? ink_w / hw : f->wfac;
-        float lo = f->wfac * 0.85f, hi = f->wfac * 1.45f;
-        if (hi < 1.0f) hi = 1.0f;
-        if (hi > 1.4f) hi = 1.4f;
+        float lo = f->wfac * 0.9f, hi = f->wfac * 1.1f;
+        if (lo < 0.85f) lo = 0.85f;
+        if (hi > 1.2f) hi = 1.2f;
         if (wfac < lo) wfac = lo;
         if (wfac > hi) wfac = hi;
     }
@@ -583,6 +627,27 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
 /* a label drawn in a picture (a word or two in a small font, maybe on a box): the text laid out as a
  * whole across the original text's ink box (same height and width), coloured by the rules learnt
  * from the label itself. idx: W x h, stride W, background colours already 0. */
+/* text in em units: pen positions and boxes of its characters, its ink extent; 0 = no ink */
+typedef struct { int n, has[64]; float px[64], bx[64][4], x0, x1, y0, y1; } Run;
+static int run_measure(const char *text, int len, Run *r) {
+    float pen = 0;
+    r->n = len > 64 ? 64 : len; r->x0 = r->y0 = 1e9f; r->x1 = r->y1 = -1e9f;
+    for (int k = 0; k < r->n; k++) {
+        unsigned u = (unsigned char)text[k];
+        r->px[k] = pen; r->has[k] = u > ' ' && kanji_hd_box(u, r->bx[k]);
+        if (r->has[k]) {
+            if (pen + r->bx[k][0] < r->x0) r->x0 = pen + r->bx[k][0];
+            if (pen + r->bx[k][2] > r->x1) r->x1 = pen + r->bx[k][2];
+            if (r->bx[k][1] < r->y0) r->y0 = r->bx[k][1];
+            if (r->bx[k][3] > r->y1) r->y1 = r->bx[k][3];
+        }
+        pen += kanji_hd_adv(u);
+    }
+    return r->x1 > r->x0 && r->y1 > r->y0;
+}
+/* a label's text: '|' splits it into parts the game may draw as separate sprites ("Hex|MP"); each
+ * part is laid out over its own ink in the picture (the gaps between the original's ink columns), so
+ * no letter spills into the neighbouring sprite */
 static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain) {
     int save = s_ixs; s_ixs = W;
     Rules R;
@@ -590,37 +655,74 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     s_ixs = save;
     if (!ok) return 0;
     const int *b = R.b;
-    /* the string in em units: pen positions, ink extent */
-    int n = (int)strlen(text);
-    float pen = 0, ux0 = 1e9f, ux1 = -1e9f, uy0 = 1e9f, uy1 = -1e9f, px[64]; float bx[64][4]; int has[64];
-    if (n > 64) n = 64;
-    for (int k = 0; k < n; k++) {
-        unsigned u = (unsigned char)text[k];
-        px[k] = pen; has[k] = u > ' ' && kanji_hd_box(u, bx[k]);
-        if (has[k]) {
-            if (pen + bx[k][0] < ux0) ux0 = pen + bx[k][0];
-            if (pen + bx[k][2] > ux1) ux1 = pen + bx[k][2];
-            if (bx[k][1] < uy0) uy0 = bx[k][1];
-            if (bx[k][3] > uy1) uy1 = bx[k][3];
-        }
-        pen += kanji_hd_adv(u);
+    const char *part[8]; int plen[8], np = 0;
+    for (const char *p = text; np < 8;) {
+        const char *q = strchr(p, '|');
+        part[np] = p; plen[np] = q ? (int)(q - p) : (int)strlen(p); np++;
+        if (!q) break;
+        p = q + 1;
     }
-    if (ux1 <= ux0 || uy1 <= uy0) return 0;
-    float ink_h = (float)(b[3] - b[1] + 1), ink_w = (float)(b[2] - b[0] + 1);
-    float sy = ink_h / (uy1 - uy0), sx = ink_w / (ux1 - ux0);
-    if (sx < sy * 0.6f) sx = sy * 0.6f;
-    if (sx > sy * 1.6f) sx = sy * 1.6f;
-    float x0 = b[0] + (ink_w - (ux1 - ux0) * sx) * 0.5f;          /* centred if the width was clamped */
+    /* the parts' ink columns: the np - 1 widest gaps of empty columns inside the ink box */
+    int col[64] = {0}, px0[8], px1[8];
+    for (int i = b[0]; i <= b[2] && i < 64; i++) for (int j = 0; j < h; j++) if (idx[j * W + i] && R.kind[idx[j * W + i]] <= 1) col[i] = 1;
+    /* where each split should fall: the parts' share of the whole text's advance */
+    float adv_all = 0, adv_to[8];
+    for (int k = 0; k < np; k++) {
+        for (int c = 0; c < plen[k]; c++) adv_all += kanji_hd_adv((unsigned char)part[k][c]);
+        adv_to[k] = adv_all;
+    }
+    int cut[8], nc = 0;
+    for (int k = 0; k < np - 1; k++) {
+        int best = -1; float bd = 1e9f;
+        float want = b[0] + (adv_all > 0 ? adv_to[k] / adv_all : 0.5f) * (b[2] - b[0] + 1);
+        for (int i = b[0] + 1; i < b[2] && i < 64; i++) if (!col[i] && col[i - 1]) {
+            int e = i; while (e < b[2] && !col[e]) e++;
+            int used = 0; for (int c = 0; c < nc; c++) used |= cut[c] == i;
+            float d = fabsf((i + e) * 0.5f - want) - (e - i);   /* near where it should be; wider gaps first */
+            if (!used && d < bd) { bd = d; best = i; }
+        }
+        if (best < 0) {   /* no such gap: one part, the text without its '|' */
+            static char one[64]; int n = 0;
+            for (const char *c = text; *c && n < 63; c++) if (*c != '|') one[n++] = *c;
+            one[n] = 0; part[0] = one; plen[0] = n; np = 1; nc = 0; break;
+        }
+        cut[nc++] = best;
+    }
+    for (int i = 1; i < nc; i++) { int v = cut[i], j = i; while (j > 0 && cut[j - 1] > v) { cut[j] = cut[j - 1]; j--; } cut[j] = v; }
+    px0[0] = b[0];
+    for (int k = 0; k < nc; k++) {
+        int e = cut[k]; px1[k] = e - 1; while (e <= b[2] && !col[e]) e++; px0[k + 1] = e;
+    }
+    px1[np - 1] = b[2];
+    /* one letter height for all parts (the ink box's), each part across its own width */
+    Run all;
+    float uy0 = 1e9f, uy1 = -1e9f;
+    for (int k = 0; k < np; k++) if (run_measure(part[k], plen[k], &all)) {
+        if (all.y0 < uy0) uy0 = all.y0;
+        if (all.y1 > uy1) uy1 = all.y1;
+    }
+    if (uy1 <= uy0) return 0;
+    float ink_h = (float)(b[3] - b[1] + 1), sy = ink_h / (uy1 - uy0);
     float base = (float)(b[3] + 1) + uy0 * sy;
-    int PW = W * K, PH = h * K, light = !plain && f->stroke > 0 && f->stroke < 1.5f;
+    int PW = W * K, PH = h * K, light = !plain && f->stroke > 0 && f->stroke < 1.5f, drawn = 0;
     u8 *cov = (u8 *)calloc((size_t)PW * PH, 1), *g = (u8 *)malloc((size_t)PW * PH);
-    for (int k = 0; k < n; k++) {
-        if (!has[k]) continue;
-        float cx = x0 + (px[k] + (bx[k][0] + bx[k][2]) * 0.5f - ux0) * sx;
-        if (!kanji_hd_draw((unsigned char)text[k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, g)) continue;
-        for (int i = 0; i < PW * PH; i++) if (g[i] > cov[i]) cov[i] = g[i];
+    for (int p = 0; p < np; p++) {
+        Run r;
+        if (!run_measure(part[p], plen[p], &r)) continue;
+        float ink_w = (float)(px1[p] - px0[p] + 1), sx = ink_w / (r.x1 - r.x0);
+        if (sx < sy * 0.6f) sx = sy * 0.6f;
+        if (sx > sy * 1.6f) sx = sy * 1.6f;
+        float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx) * 0.5f;          /* centred if the width was clamped */
+        for (int k = 0; k < r.n; k++) {
+            if (!r.has[k]) continue;
+            float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx;
+            if (!kanji_hd_draw((unsigned char)part[p][k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, g)) continue;
+            for (int i = 0; i < PW * PH; i++) if (g[i] > cov[i]) cov[i] = g[i];
+            drawn = 1;
+        }
     }
     free(g);
+    if (!drawn) { free(cov); return 0; }
     if (f->stroke > 0 && !plain) {
         int rad = (int)floorf((f->stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f);
         cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
@@ -648,14 +750,14 @@ static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx
 #define UI_IMG 0xfea4ed34494f51c2ull
 /* plaque: on a patterned plate (no one border colour): every colour common on its border is background */
 static const struct { const char *text; int x, y, w, h, plaque; } LABELS[] = {
-    { "LEADERSTOCK PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 33, 8 },
-    { "ENDACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
+    { "LEADER|STOCK|PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 33, 8 },
+    { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
     { "Mana", 256, 152, 23, 10 }, { "Hp.", 288, 152, 14, 10 }, { "Mp.", 304, 152, 14, 10 }, { "Str.", 320, 152, 16, 10 },
     { "Int.", 336, 152, 16, 10 }, { "Agl.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 21, 10 },
     { "Exp.", 414, 152, 18, 10 }, { "Rune.", 448, 152, 21, 10 }, { "Item", 256, 168, 20, 8 }, { "Action", 280, 168, 28, 8 },
-    { "Profile", 312, 168, 28, 8 }, { "HexMP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 448, 168, 30, 8 },
-    { "Select", 480, 168, 28, 8 }, { "ActionList", 416, 200, 43, 8 }, { "Back", 464, 200, 21, 8 }, { "Next", 488, 200, 21, 8 },
+    { "Profile", 312, 168, 28, 8 }, { "Hex|MP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 448, 168, 30, 8 },
+    { "Select", 480, 168, 28, 8 }, { "Action|List", 416, 200, 43, 8 }, { "Back", 464, 200, 21, 8 }, { "Next", 488, 200, 21, 8 },
     { "EXPERT!", 416, 208, 35, 8 }, { "SKILL", 454, 208, 26, 8 }, { "Decide", 481, 208, 27, 8 },
 };
 #define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
@@ -903,6 +1005,7 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         Ent *e = ent_add(img, FONT_ROWS[f].x, FONT_ROWS[f].y, n * FONT_ROWS[f].cw, FONT_ROWS[f].ch, 2, f);
         read_texels(x, y, FONT_ROWS[f].x, FONT_ROWS[f].y, e->sw, e->sh, e->src);
         e->f = gfont(2000 + f, FONT_ROWS[f].ch);
+        e->f->nodesc = !strpbrk(FONT_ROWS[f].chars, "gjpqy");
         ent_learn(e); font_publish(e->f);
         rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0]);
     }

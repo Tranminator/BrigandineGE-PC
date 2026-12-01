@@ -301,6 +301,16 @@ extern "C" int kanji_hd_box(unsigned u, float box[4]) {
     return font;
 }
 
+// the Latin font's vertical extent in em units (y up, from the baseline): the top of its ascenders
+// ('d', 'l'...) and the bottom of its descenders ('g', 'y'...), what a line of its letters needs;
+// caps: a font of capitals / digits only (its own height, no descenders)
+extern "C" void kanji_hd_vext(float *asc, float *desc, int caps) {
+    float a = 0, d = 0, b[4];
+    for (const char *p = caps ? "ABDEFHIKLMNPRT0123456789" : "bdfhklABDEFHIKLMNPRT0123456789"; *p; p++) if (kanji_hd_box((unsigned char)*p, b) == 1 && b[3] > a) a = b[3];
+    for (const char *p = caps ? "" : "gjpqy"; *p; p++) if (kanji_hd_box((unsigned char)*p, b) == 1 && b[1] < d) d = b[1];
+    *asc = a; *desc = d;
+}
+
 // advance width of `u` in em units (0 = no glyph; a space has an advance and no box)
 extern "C" float kanji_hd_adv(unsigned u) {
     int gi, font, adv, lsb;

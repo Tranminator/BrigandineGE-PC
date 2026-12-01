@@ -301,6 +301,15 @@ extern "C" int kanji_hd_box(unsigned u, float box[4]) {
     return font;
 }
 
+// advance width of `u` in em units (0 = no glyph; a space has an advance and no box)
+extern "C" float kanji_hd_adv(unsigned u) {
+    int gi, font, adv, lsb;
+    stbtt_fontinfo *fi = hd_pick(&u, &gi, &font);
+    if (!fi) return 0;
+    stbtt_GetGlyphHMetrics(fi, gi, &adv, &lsb);
+    return adv * stbtt_ScaleForMappingEmToPixels(fi, 1.0f);
+}
+
 // Smooth glyph for HD text, typeset: unicode `u` drawn into a (W*K) x (H*K) coverage image
 // (0..255) at `em` cell pixels per em, its baseline on row `base` and its ink centred on column
 // `cx` (cell pixels), widened by wfac (the game's letters are wider than the HD font's). Wider than `max_w`: narrowed (down to 80 %), never made smaller, so all the

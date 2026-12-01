@@ -16,6 +16,7 @@ void hw_text_flush(void);   /* gpu_hw.c: draw queued text primitives (before atl
 unsigned kanji_sjis_unicode(unsigned sjis);
 int kanji_hd_box(unsigned u, float box[4]);
 int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w, int light, unsigned char *out);
+float kanji_hd_adv(unsigned u);
 
 static int s_on = 1;
 static int s_K = 8;                 /* HD pixels per texel = the renderer's scale */
@@ -52,6 +53,7 @@ typedef struct Ent {
     u8 *src;                    /* the area's texels (palette indices), sw x sh */
     u8 *px; int K;              /* HD pixels (sw*K x sh*K), NULL = to make */
     int ax, ay; unsigned gen;   /* atlas place (gen == s_gen: valid) */
+    int fail_K; unsigned fail_ver;   /* nothing could be drawn at this scale / font version */
     struct Ent *next_same;      /* other entries of the same image */
 } Ent;
 static Ent **s_tab; static int s_tab_cap, s_tab_n;    /* by image hash (first entry of a chain) */
@@ -145,6 +147,7 @@ static unsigned s_pending; static u32 s_pending_vb, s_last_sjis;
 static void glyph_from_ptr(Ctx *c) {
     u32 b0 = rd8(c->r[4]);
     s_pending = b0 >= 0x80 ? kanji_sjis_unicode((b0 << 8) | rd8(c->r[4] + 1)) : b0;
+    if (s_pending == '$') s_pending = 0x2026;   /* the English patch's font draws an ellipsis there */
     s_pending_vb = g_vblank_count;
 }
 static void glyph_from_code(Ctx *c) { (void)c; s_pending = kanji_sjis_unicode(s_last_sjis); s_pending_vb = g_vblank_count; }
@@ -262,7 +265,8 @@ static float medianf(const float *a, int n) {
 static void push_sample(float *a, int *n, float v) { a[*n % 64] = v; (*n)++; }
 
 static const int GD[8][2] = { {1,0},{0,1},{1,1},{-1,0},{0,-1},{-1,-1},{1,-1},{-1,1} };
-#define IX(j, i) idx[(j) * 24 + (i)]
+static int s_ixs = 24;   /* row stride of the cell being looked at (24 for glyph cells, the width for labels) */
+#define IX(j, i) idx[(j) * s_ixs + (i)]
 #define IN(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W)
 
 /* colour statistics of one cell into its font:
@@ -340,7 +344,7 @@ static int font_rules(const GFont *f, int *interior, int kind[16], int kdx[16], 
  * colours lying wholly inside the outline are all fill, drawn in HD with the colour of the same row
  * of the cell (fill[c] = 1) */
 static void cell_fill(const u8 *idx, int W, int h, int *interior, int kind[16], int fill[16]) {
-    #define IXc(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W ? idx[(j) * 24 + (i)] : 0)
+    #define IXc(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W ? idx[(j) * s_ixs + (i)] : 0)
     int cnt[16] = {0}, inside[16] = {0}, outline = 0;
     memset(fill, 0, 16 * sizeof(int));
     for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
@@ -392,7 +396,7 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
     if (!ink_box(idx, W, h, kind, kdx, kdy, b)) return;
     {   /* stroke width: the shorter of the median horizontal / vertical runs of the letter's pixels */
         int hr[64], vr[64], nh = 0, nv = 0;
-        #define LET(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W && idx[(j) * 24 + (i)] && (kind[idx[(j) * 24 + (i)]] <= 1 || fill[idx[(j) * 24 + (i)]]))
+        #define LET(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W && IX(j, i) && (kind[IX(j, i)] <= 1 || fill[IX(j, i)]))
         for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (LET(j, i) && !LET(j, i - 1)) { int k = i; while (LET(j, k)) k++; if (nh < 64) hr[nh++] = k - i; }
         for (int i = 0; i < W; i++) for (int j = 0; j < h; j++) if (LET(j, i) && !LET(j - 1, i)) { int k = j; while (LET(k, i)) k++; if (nv < 64) vr[nv++] = k - j; }
         #undef LET
@@ -472,34 +476,77 @@ static float hd_stem(float em, int light) {
 /* one glyph cell (W x h palette indices, idx[j * 24 + i]) drawn as an HD cell at K x into out
  * (one palette index per pixel, row stride ostride), with its font's size, baseline and colour rules.
  * 0 = not done (out untouched). */
-static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u8 *out, int ostride) {
-    int interior, kind[16], kdx[16], kdy[16], b[4], cnt[16] = {0};
-    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (IX(j, i)) cnt[IX(j, i)]++;
-    font_rules(f, &interior, kind, kdx, kdy);
-    if (!interior || !cnt[interior]) {   /* a cell without the font's fill colour: its commonest colour */
+/* how a cell's colours are drawn around a smooth letter: its font's rules, narrowed to this cell */
+typedef struct { int interior, kind[16], kdx[16], kdy[16], cnt[16], fill[16], rowc[16], nfill, b[4]; } Rules;
+static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
+    memset(r, 0, sizeof *r);
+    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (IX(j, i)) r->cnt[IX(j, i)]++;
+    font_rules(f, &r->interior, r->kind, r->kdx, r->kdy);
+    if (!r->interior || !r->cnt[r->interior]) {   /* a cell without the font's fill colour: its commonest colour */
         int m = 0;
-        for (int c = 1; c < 16; c++) if (cnt[c] > cnt[m]) m = c;
+        for (int c = 1; c < 16; c++) if (r->cnt[c] > r->cnt[m]) m = c;
         if (!m) return 0;
-        if (interior != m) { kind[m] = 0; interior = m; }
+        if (r->interior != m) { r->kind[m] = 0; r->interior = m; }
     }
-    int fill[16], rowc[16], nfill = 0;
-    cell_fill(idx, W, h, &interior, kind, fill);
-    for (int c = 1; c < 16; c++) nfill += fill[c] && cnt[c];
-    for (int j = 0; j < h; j++) {   /* the fill colour of each row: its commonest fill colour */
+    cell_fill(idx, W, h, &r->interior, r->kind, r->fill);
+    for (int c = 1; c < 16; c++) r->nfill += r->fill[c] && r->cnt[c];
+    for (int j = 0; j < h && j < 16; j++) {   /* the fill colour of each row: its commonest fill colour */
         int rc[16] = {0}, m = 0;
-        for (int i = 0; i < W; i++) { int c = idx[j * 24 + i]; if (c && fill[c]) rc[c]++; }
+        for (int i = 0; i < W; i++) { int c = IX(j, i); if (c && r->fill[c]) rc[c]++; }
         for (int c = 1; c < 16; c++) if (rc[c] > rc[m]) m = c;
-        rowc[j] = m;
+        r->rowc[j] = m;
     }
-    for (int pass = 0; pass < 2; pass++)   /* rows without any: the nearest row's */
-        for (int j = 0; j < h; j++) if (!rowc[j]) {
-            for (int d = 1; d < h && !rowc[j]; d++) {
-                if (j - d >= 0 && rowc[j - d]) rowc[j] = rowc[j - d];
-                else if (j + d < h && rowc[j + d]) rowc[j] = rowc[j + d];
-            }
-            if (!rowc[j]) rowc[j] = interior;
+    for (int j = 0; j < h && j < 16; j++) if (!r->rowc[j]) {   /* rows without any: the nearest row's */
+        for (int d = 1; d < h && !r->rowc[j]; d++) {
+            if (j - d >= 0 && r->rowc[j - d]) r->rowc[j] = r->rowc[j - d];
+            else if (j + d < h && j + d < 16 && r->rowc[j + d]) r->rowc[j] = r->rowc[j + d];
         }
-    if (!ink_box(idx, W, h, kind, kdx, kdy, b)) return 0;
+        if (!r->rowc[j]) r->rowc[j] = r->interior;
+    }
+    return ink_box(idx, W, h, r->kind, r->kdx, r->kdy, r->b);
+}
+/* coverage made bolder by rad HD pixels */
+static u8 *embolden(u8 *cov, int PW, int PH, int rad) {
+    if (rad < 1) return cov;
+    u8 *d = (u8 *)malloc((size_t)PW * PH);
+    for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+        int m = 0;
+        for (int dy = -rad; dy <= rad && m < 255; dy++) for (int dx = -rad; dx <= rad; dx++) {
+            if (dx * dx + dy * dy > rad * rad) continue;
+            int xx = X + dx, yy = Y + dy;
+            if (xx >= 0 && yy >= 0 && xx < PW && yy < PH && cov[yy * PW + xx] > m) m = cov[yy * PW + xx];
+        }
+        d[Y * PW + X] = (u8)m;
+    }
+    free(cov);
+    return d;
+}
+/* the cell's colours around the smooth letters in cov (PW x PH, K x the cell): fill (row by row for a
+ * gradient), lit / dark edges, drop shadow, outline; 0 elsewhere (or keep = what out had) */
+static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 *out, int ostride, int keep) {
+    #define G(X, Y) (((X) >= 0 && (Y) >= 0 && (X) < PW && (Y) < PH) && cov[(Y) * PW + (X)] >= 128)
+    for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+        int v = 0;
+        if (G(X, Y)) {
+            v = r->nfill > 1 ? r->rowc[(Y / K) < 16 ? Y / K : 15] : r->interior;
+            /* lit / dark sides: half a native pixel (the smooth strokes are thinner than the cell's 2-pixel ones) */
+            for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 1 && !G(X - r->kdx[c] * K / 2, Y - r->kdy[c] * K / 2)) { v = c; break; }
+        } else {
+            for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 2 && G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; }
+            for (int c = 1; c < 16 && !v; c++) if (r->cnt[c] && r->kind[c] == 3) {   /* within one native pixel of the glyph */
+                for (int dy = -K; dy <= K && !v; dy += 2) for (int dx = -K; dx <= K && !v; dx += 2)
+                    if (dx * dx + dy * dy <= K * K && G(X + dx, Y + dy)) v = c;
+            }
+        }
+        if (v || !keep) out[(size_t)Y * ostride + X] = (u8)v;
+    }
+    #undef G
+}
+
+static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u8 *out, int ostride) {
+    Rules R;
+    if (!cell_rules(f, idx, W, h, &R)) return 0;
+    const int *b = R.b;
     float box[4];
     int fnt = kanji_hd_box(u, box);
     if (!fnt) return 0;
@@ -526,38 +573,59 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     if (f->stroke > 0 && t == 0) {
         /* as bold as the game's letters: the HD font's stem ('l' at this size) against the cells' strokes */
         int rad = (int)floorf((f->stroke - hd_stem(em, light)) * 0.5f * K + 0.5f);
-        if (rad > K / 2) rad = K / 2;
-        if (rad >= 1) {
-            u8 *d = (u8 *)malloc((size_t)PW * PH);
-            for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
-                int m = 0;
-                for (int dy = -rad; dy <= rad && m < 255; dy++) for (int dx = -rad; dx <= rad; dx++) {
-                    if (dx * dx + dy * dy > rad * rad) continue;
-                    int xx = X + dx, yy = Y + dy;
-                    if (xx >= 0 && yy >= 0 && xx < PW && yy < PH && cov[yy * PW + xx] > m) m = cov[yy * PW + xx];
-                }
-                d[Y * PW + X] = (u8)m;
-            }
-            free(cov); cov = d;
-        }
+        cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
     }
-    #define G(X, Y) (((X) >= 0 && (Y) >= 0 && (X) < PW && (Y) < PH) && cov[(Y) * PW + (X)] >= 128)
-    for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
-        int v = 0;
-        if (G(X, Y)) {
-            v = nfill > 1 ? rowc[Y / K] : interior;
-            /* lit / dark sides: half a native pixel (the smooth strokes are thinner than the cell's 2-pixel ones) */
-            for (int c = 1; c < 16; c++) if (cnt[c] && kind[c] == 1 && !G(X - kdx[c] * K / 2, Y - kdy[c] * K / 2)) { v = c; break; }
-        } else {
-            for (int c = 1; c < 16; c++) if (cnt[c] && kind[c] == 2 && G(X - kdx[c] * K, Y - kdy[c] * K)) { v = c; break; }
-            for (int c = 1; c < 16 && !v; c++) if (cnt[c] && kind[c] == 3) {   /* within one native pixel of the glyph */
-                for (int dy = -K; dy <= K && !v; dy += 2) for (int dx = -K; dx <= K && !v; dx += 2)
-                    if (dx * dx + dy * dy <= K * K && G(X + dx, Y + dy)) v = c;
-            }
+    cell_paint(&R, cov, PW, PH, K, out, ostride, 0);
+    free(cov);
+    return 1;
+}
+
+/* a label drawn in a picture (a word or two in a small font, maybe on a box): the text laid out as a
+ * whole across the original text's ink box (same height and width), coloured by the rules learnt
+ * from the label itself. idx: W x h, stride W, background colours already 0. */
+static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain) {
+    int save = s_ixs; s_ixs = W;
+    Rules R;
+    int ok = cell_rules(f, idx, W, h, &R);
+    s_ixs = save;
+    if (!ok) return 0;
+    const int *b = R.b;
+    /* the string in em units: pen positions, ink extent */
+    int n = (int)strlen(text);
+    float pen = 0, ux0 = 1e9f, ux1 = -1e9f, uy0 = 1e9f, uy1 = -1e9f, px[64]; float bx[64][4]; int has[64];
+    if (n > 64) n = 64;
+    for (int k = 0; k < n; k++) {
+        unsigned u = (unsigned char)text[k];
+        px[k] = pen; has[k] = u > ' ' && kanji_hd_box(u, bx[k]);
+        if (has[k]) {
+            if (pen + bx[k][0] < ux0) ux0 = pen + bx[k][0];
+            if (pen + bx[k][2] > ux1) ux1 = pen + bx[k][2];
+            if (bx[k][1] < uy0) uy0 = bx[k][1];
+            if (bx[k][3] > uy1) uy1 = bx[k][3];
         }
-        out[(size_t)Y * ostride + X] = (u8)v;
+        pen += kanji_hd_adv(u);
     }
-    #undef G
+    if (ux1 <= ux0 || uy1 <= uy0) return 0;
+    float ink_h = (float)(b[3] - b[1] + 1), ink_w = (float)(b[2] - b[0] + 1);
+    float sy = ink_h / (uy1 - uy0), sx = ink_w / (ux1 - ux0);
+    if (sx < sy * 0.6f) sx = sy * 0.6f;
+    if (sx > sy * 1.6f) sx = sy * 1.6f;
+    float x0 = b[0] + (ink_w - (ux1 - ux0) * sx) * 0.5f;          /* centred if the width was clamped */
+    float base = (float)(b[3] + 1) + uy0 * sy;
+    int PW = W * K, PH = h * K, light = !plain && f->stroke > 0 && f->stroke < 1.5f;
+    u8 *cov = (u8 *)calloc((size_t)PW * PH, 1), *g = (u8 *)malloc((size_t)PW * PH);
+    for (int k = 0; k < n; k++) {
+        if (!has[k]) continue;
+        float cx = x0 + (px[k] + (bx[k][0] + bx[k][2]) * 0.5f - ux0) * sx;
+        if (!kanji_hd_draw((unsigned char)text[k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, g)) continue;
+        for (int i = 0; i < PW * PH; i++) if (g[i] > cov[i]) cov[i] = g[i];
+    }
+    free(g);
+    if (f->stroke > 0 && !plain) {
+        int rad = (int)floorf((f->stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f);
+        cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
+    }
+    cell_paint(&R, cov, PW, PH, K, out, ostride, 1);
     free(cov);
     return 1;
 }
@@ -575,6 +643,22 @@ static const struct { u64 img; int w, h, cw, ch, cols, rows, first, vx, vy; } FO
 static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx, vy; } FONT_ROWS[] = {
     { 0xfea4ed34494f51c2ull, 128, 256, 256, 144, 8, 8, "0123456789ABCDEF/", 896, 0 },   /* STAY.BIN UI: battle panel numbers */
 };
+/* labels drawn in the STAY.BIN UI sheet: the rect (texels of the sheet) and what it says. The game draws
+ * a label, or part of one, as a sprite; a sprite inside a rect is drawn from the label redrawn. */
+#define UI_IMG 0xfea4ed34494f51c2ull
+/* plaque: on a patterned plate (no one border colour): every colour common on its border is background */
+static const struct { const char *text; int x, y, w, h, plaque; } LABELS[] = {
+    { "LEADERSTOCK PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 33, 8 },
+    { "ENDACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
+    { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
+    { "Mana", 256, 152, 23, 10 }, { "Hp.", 288, 152, 14, 10 }, { "Mp.", 304, 152, 14, 10 }, { "Str.", 320, 152, 16, 10 },
+    { "Int.", 336, 152, 16, 10 }, { "Agl.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 21, 10 },
+    { "Exp.", 414, 152, 18, 10 }, { "Rune.", 448, 152, 21, 10 }, { "Item", 256, 168, 20, 8 }, { "Action", 280, 168, 28, 8 },
+    { "Profile", 312, 168, 28, 8 }, { "HexMP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 448, 168, 30, 8 },
+    { "Select", 480, 168, 28, 8 }, { "ActionList", 416, 200, 43, 8 }, { "Back", 464, 200, 21, 8 }, { "Next", 488, 200, 21, 8 },
+    { "EXPERT!", 416, 208, 35, 8 }, { "SKILL", 454, 208, 26, 8 }, { "Decide", 481, 208, 27, 8 },
+};
+#define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
 #define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
 #define NROW ((int)(sizeof FONT_ROWS / sizeof FONT_ROWS[0]))
 
@@ -604,6 +688,7 @@ static void cell_pos(const Ent *e, int n, int *cx, int *cy, unsigned *u) {
 }
 /* learn an entry's cells into its font (colours first: the size rules need them) */
 static void ent_learn(Ent *e) {
+    if (e->kind == 3) return;   /* labels learn in label_make */
     int cw, ch, n = ent_cells(e, &cw, &ch);
     static u8 idx[16 * 24];
     for (int pass = 0; pass < 2; pass++)
@@ -616,14 +701,152 @@ static void ent_learn(Ent *e) {
             else font_learn_metrics(e->f, idx, cw, ch, u);
         }
 }
+/* a label's colours: one running round most of its border is its background (a box behind the text),
+ * the rest is text. txt = the text alone (background 0), base = the label with the text painted over
+ * in the nearest background colour (what the redrawn text goes on) */
+static void label_split(const Ent *e, u8 *txt, u8 *base) {
+    int W = e->sw, h = e->sh, ring[16] = {0}, nring = 0, bg[16] = {0};
+    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (j == 0 || i == 0 || j == h - 1 || i == W - 1) {
+        nring++; int c = e->src[j * W + i]; if (c) ring[c]++;
+    }
+    /* a box: a colour along most of each of the four sides (rounded corners left out); text that
+     * touches the border does not run along all four */
+    for (int c = 1; c < 16; c++) {
+        if (LABELS[e->def].plaque) { bg[c] = ring[c] * 100 >= nring * 15; continue; }
+        int ok = ring[c] > 0;
+        for (int side = 0; side < 4 && ok; side++) {
+            int n = 0, hit = 0, len = side < 2 ? W : h;
+            for (int k = 2; k < len - 2; k++) {
+                int x = side < 2 ? k : (side == 2 ? 0 : W - 1), y = side < 2 ? (side == 0 ? 0 : h - 1) : k;
+                n++; hit += e->src[y * W + x] == c;
+            }
+            ok = n > 0 && hit * 100 >= n * 60;
+        }
+        bg[c] = ok;
+    }
+    if (LABELS[e->def].plaque) {
+        /* the plate: its frame (the edges of its opaque box) as it is, inside it one plain colour (its
+         * commonest), the text redrawn on that (its pattern cannot be told from the letters); colours
+         * common on the frame are not text */
+        int x0 = W, y0 = h, x1 = -1, y1 = -1;
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (e->src[j * W + i]) {
+            if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j;
+        }
+        if (x1 - x0 < 2 || y1 - y0 < 2) return;
+        int cnt[16] = {0}, fr[16] = {0}, nfr = 0, dom = 0;
+        for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) {
+            int c = e->src[j * W + i];
+            if (j == y0 || i == x0 || j == y1 || i == x1) { nfr++; fr[c]++; } else cnt[c]++;
+        }
+        cnt[0] = 0;
+        for (int c = 1; c < 16; c++) if (cnt[c] > cnt[dom]) dom = c;
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+            int k = j * W + i, c = e->src[k];
+            int frame = j == y0 || i == x0 || j == y1 || i == x1, inside = j > y0 && j < y1 && i > x0 && i < x1;
+            txt[k] = inside && c && c != dom && fr[c] * 100 < nfr * 15 ? (u8)c : 0;
+            base[k] = !c ? 0 : frame ? (u8)c : (u8)dom;
+        }
+        return;
+    }
+    int known = 0;
+    for (int k = 0; k < W * h; k++) {
+        int c = e->src[k];
+        txt[k] = bg[c] ? 0 : (u8)c;
+        base[k] = bg[c] ? (u8)c : 0;
+        known += bg[c] != 0;
+    }
+    if (!known) return;
+    /* text pixels: the background colour around them */
+    u8 *done = (u8 *)malloc((size_t)W * h);
+    for (int k = 0; k < W * h; k++) done[k] = base[k] != 0 || e->src[k] == 0;
+    for (int it = 0; it < W + h; it++) {
+        int any = 0;
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+            if (done[j * W + i]) continue;
+            static const int D4[4][2] = { {1,0},{-1,0},{0,1},{0,-1} };
+            for (int d = 0; d < 4; d++) {
+                int jj = j + D4[d][1], ii = i + D4[d][0];
+                if (jj >= 0 && ii >= 0 && jj < h && ii < W && done[jj * W + ii] && base[jj * W + ii]) { base[j * W + i] = base[jj * W + ii]; any = 1; break; }
+            }
+        }
+        for (int k = 0; k < W * h; k++) if (base[k]) done[k] = 1;
+        if (!any) break;
+    }
+    free(done);
+}
+static void label_learn(Ent *e) {
+    int W = e->sw, h = e->sh;
+    u8 *txt = (u8 *)malloc((size_t)W * h), *base = (u8 *)malloc((size_t)W * h);
+    label_split(e, txt, base);
+    int save = s_ixs; s_ixs = W;
+    font_learn_colours(e->f, txt, W, h);
+    font_learn_metrics(e->f, txt, W, h, 'H');   /* (for the stroke width) */
+    s_ixs = save;
+    font_publish(e->f);
+    free(txt); free(base);
+}
+static void label_debug(const Ent *e, const u8 *px, int K) {   /* BRIG_HD_LABELDIR: the label and its HD version (PGM) */
+    const char *dir = getenv("BRIG_HD_LABELDIR");
+    if (!dir) return;
+    int W = e->sw, h = e->sh, PW = W * K, PH = h * K;
+    char p[1100]; snprintf(p, sizeof p, "%s/label_%02d.pgm", dir, e->def);
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    fprintf(f, "P5\n%d %d\n255\n", PW * 2, PH);
+    for (int Y = 0; Y < PH; Y++) {
+        for (int X = 0; X < PW; X++) fputc(e->src[(Y / K) * W + X / K] * 16, f);
+        for (int X = 0; X < PW; X++) fputc(px[(size_t)Y * PW + X] * 16, f);
+    }
+    fclose(f);
+}
+static int label_make(Ent *e, u8 *px, int K) {
+    int W = e->sw, h = e->sh, PW = W * K;
+    u8 *txt = (u8 *)malloc((size_t)W * h), *base = (u8 *)malloc((size_t)W * h);
+    label_split(e, txt, base);
+    for (int Y = 0; Y < h * K; Y++) for (int X = 0; X < PW; X++) px[(size_t)Y * PW + X] = base[(Y / K) * W + X / K];
+    int ok = label_draw(e->f, txt, W, h, LABELS[e->def].text, K, px, PW, LABELS[e->def].plaque);
+    if (TRACE) rt_log("[ht] label \"%s\" %s", LABELS[e->def].text, ok ? "redrawn" : "kept");
+    free(txt); free(base);
+    if (ok) label_debug(e, px, K);
+    return ok;
+}
+
+/* does the redrawn character look like the game's? (overlap of the two ink masks at 1x). Characters
+ * a translation patch draws in place of others, or symbols the font lacks, fail and keep the game's
+ * pixels. hd: cw*K x ch*K, stride hs. */
+static int glyph_matches(const u8 *idx, int cw, int ch, const u8 *hd, int hs, int K) {
+    u8 a[16][24], b[16][24];
+    int na = 0, nb = 0;
+    for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) {
+        int n = 0;
+        for (int y = 0; y < K; y++) for (int x = 0; x < K; x++) n += hd[(size_t)(j * K + y) * hs + i * K + x] != 0;
+        a[j][i] = idx[j * 24 + i] != 0; b[j][i] = n * 3 >= K * K;
+        na += a[j][i]; nb += b[j][i];
+    }
+    if (!na || !nb) return na == nb;
+    /* each mask's pixels that have the other's within one texel (a one-pixel shift is no mismatch) */
+    int ha = 0, hb = 0;
+    for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) {
+        int nearb = 0, neara = 0;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+            int jj = j + dy, ii = i + dx;
+            if (jj < 0 || ii < 0 || jj >= ch || ii >= cw) continue;
+            nearb |= b[jj][ii]; neara |= a[jj][ii];
+        }
+        ha += a[j][i] && nearb; hb += b[j][i] && neara;
+    }
+    return (ha + hb) * 100 >= (na + nb) * 70;
+}
+
 /* the HD pixels of an entry at the current scale; 0 = nothing drawn (the game's pixels are used) */
 static int ent_make(Ent *e) {
-    int K = s_K, PW = e->sw * K, PH = e->sh * K, cw, ch, n = ent_cells(e, &cw, &ch), done = 0;
+    int K = s_K, PW = e->sw * K, PH = e->sh * K, cw = 0, ch = 0, n = e->kind == 3 ? 0 : ent_cells(e, &cw, &ch), done = 0;
     u8 *px = (u8 *)calloc((size_t)PW * PH, 1);
-    if (e->kind != 0)   /* sheets and rows: the game's pixels enlarged under the redrawn characters */
+    if (e->kind == 3) done = label_make(e, px, K);
+    if (e->kind == 1 || e->kind == 2)   /* sheets and rows: the game's pixels enlarged under the redrawn characters */
         for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) px[(size_t)Y * PW + X] = e->src[(Y / K) * e->sw + X / K];
     static u8 idx[16 * 24];
-    u8 *tmp = (u8 *)malloc((size_t)cw * K * ch * K);
+    u8 *tmp = (u8 *)malloc((size_t)(cw ? cw : 1) * K * (ch ? ch : 1) * K);
     for (int k = 0; k < n; k++) {
         int cx, cy; unsigned u;
         cell_pos(e, k, &cx, &cy, &u);
@@ -631,6 +854,10 @@ static int ent_make(Ent *e) {
         cell_of(e, cx, cy, cw, ch, idx);
         memset(tmp, 0, (size_t)cw * K * ch * K);
         if (!cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K)) continue;
+        if (!glyph_matches(idx, cw, ch, tmp, cw * K, K)) {
+            if (TRACE) rt_log("[ht] U+%04X does not look like the game's glyph: kept", u);
+            continue;
+        }
         for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);
         done++;
     }
@@ -678,6 +905,19 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         e->f = gfont(2000 + f, FONT_ROWS[f].ch);
         ent_learn(e); font_publish(e->f);
         rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0]);
+    }
+    if (img == UI_IMG && w == 128 && h == 256) {
+        int have = 0;
+        for (Ent *e = ent_first(img); e; e = e->next_same) if (e->kind == 3) have = 1;
+        if (!have) {
+            for (int k = 0; k < NLABEL; k++) {
+                Ent *e = ent_add(img, LABELS[k].x, LABELS[k].y, LABELS[k].w, LABELS[k].h, 3, k);
+                read_texels(x, y, LABELS[k].x, LABELS[k].y, LABELS[k].w, LABELS[k].h, e->src);
+                e->f = (GFont *)calloc(1, sizeof(GFont));
+                label_learn(e);
+            }
+            rt_log("[ht] %d labels in %016llx", NLABEL, (unsigned long long)img);
+        }
     }
     return found;
 }
@@ -767,8 +1007,13 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
         if (u0 >= e->sx && u1 < e->sx + e->sw && v0 >= e->sy && v1 < e->sy + e->sh) break;
     if (!e) return 0;
     if (!e->px || e->K != s_K || e->ver != e->f->ver) {   /* first use, other scale, or its font settled more */
+        if (e->fail_K == s_K && e->fail_ver == e->f->ver) return 0;
         if (e->px && e->ver != e->f->ver && TRACE) rt_log("[ht] redraw %016llx (font settled)", (unsigned long long)e->img);
-        if (!ent_make(e)) { e->ver = e->f->ver; e->K = s_K; return 0; }
+        if (!ent_make(e)) {
+            e->fail_K = s_K; e->fail_ver = e->f->ver;
+            free(e->px); e->px = NULL;   /* (an older version would not match its font any more) */
+            return 0;
+        }
     }
     if (!e->px) return 0;
     if (!ensure_atlas()) return 0;

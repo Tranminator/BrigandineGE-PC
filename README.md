@@ -128,8 +128,10 @@ Debug env vars: `BRIG_TRACE=1` (per-second GPU stats), `BRIG_GPUTIME=1` (per-sec
   Movies are shown from the software image. Measured cost on an Apple M1: about +1 ms per frame at 4x, +2.5 ms at 8x.
 - Scanline / CRT shaders are designed around 240 lines and look best at Native.
 - **HD text** (2x and up, on by default): the game's text (dialogue, menus, names, numbers, the
-  battle panel's figures) is drawn with a vector font at the internal resolution instead of the dot
-  font. Layout, colours, outlines, shadows and fades stay the game's own: the redrawn letters keep
+  battle panel's figures, and the labels drawn in the interface art such as "Attack", "Organize",
+  "Hp.", "EXPERT!", "Item", "Status") is drawn with a vector font at the internal resolution instead
+  of the dot font. Characters the font does not have, or that the English patch draws in place of
+  others, keep the game's pixels. Layout, colours, outlines, shadows and fades stay the game's own: the redrawn letters keep
   the game's palette indices, and every font gets one letter size, baseline, width and weight learnt
   from its own glyphs. Sprites, portraits and maps keep their original pixels.
 - When the picture is rendered larger than the window (8x in a small window), it is scaled down with

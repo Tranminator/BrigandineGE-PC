@@ -263,8 +263,10 @@ struct GFont {
     float sl_s[64]; int sl_n;    /* slant samples (columns right per row up) */
     float ds_s[64]; int ds_n;    /* the digits' slant samples (a font's figures may lean where its letters don't) */
     float dw_s[64]; int dw_n;    /* digits' width (cell pixels per em unit of the HD digit) */
+    float dh_s[64]; int dh_n;    /* digits' size (cell pixels per em, from their height) */
+    float db_s[64]; int db_n;    /* digits' baseline */
     float wf_s[64]; int wf_n;    /* width samples: the game's letter width per em unit of the HD letter */
-    float em[2], base[2], stroke, bar, wfac, dig_cx, slant, dig_w, dig_sl;   /* published (0 = none yet); stroke: stems' width, bar: bars' thickness */
+    float em[2], base[2], stroke, bar, wfac, dig_cx, slant, dig_w, dig_sl, dig_em, dig_base;   /* published (0 = none yet); stroke: stems' width, bar: bars' thickness */
     int sig; unsigned ver;
     int nodesc;                  /* its characters have no descenders (a row of digits / capitals) */
 };
@@ -505,6 +507,10 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
     int t = fnt - 1;
     float ink_h = (float)(b[3] - b[1] + 1), gh = box[3] - box[1];
     if (ink_h < 4 || gh <= 0) return;
+    if (t == 0 && u < 128 && isdigit((int)u)) {   /* figures: the game's own size and baseline (no descenders to make room for) */
+        push_sample(f->dh_s, &f->dh_n, ink_h / gh);
+        push_sample(f->db_s, &f->db_n, (float)(b[3] + 1) + box[1] * (ink_h / gh));
+    }
     int tall = t == 0 ? is_tall_latin(u) : (u >= 0x4E00 && u <= 0x9FFF);
     int any = t == 0 ? on_baseline_latin(u) : is_cjk(u);
     /* size: from letters of full height; until one is seen, capitals and digits (a lowercase letter's
@@ -596,6 +602,10 @@ static int font_publish(GFont *f) {
         float sl = medianf(f->ds_s, f->ds_n);
         sl = sl > 0.12f ? sl : 0;
         if (fabsf(sl - f->dig_sl) > 0.04f) { f->dig_sl = sl; changed = 1; }
+    }
+    if (f->dh_n >= 3 && f->db_n >= 3) {
+        float de = medianf(f->dh_s, f->dh_n), db = medianf(f->db_s, f->db_n);
+        if (fabsf(de - f->dig_em) > 0.02f * de || fabsf(db - f->dig_base) > 0.2f) { f->dig_em = de; f->dig_base = db; changed = 1; }
     }
     if (f->dw_n >= 3) {
         float dw = medianf(f->dw_s, f->dw_n);
@@ -756,6 +766,7 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
      * its cell's middle is not moved over with it: "6 76") */
     if (t == 0 && u < 128 && isdigit((int)u) && f->dig_cx > 0) cx = f->dig_cx;
     int digit = t == 0 && u < 128 && isdigit((int)u);
+    if (digit && f->dig_em > 0 && f->dig_base > 0) { em = f->dig_em; base = f->dig_base; }   /* figures as tall as the game's */
     float lean = t != 0 ? 0 : digit ? f->dig_sl : f->slant;
     float ink_wu = ink_w - lean * (b[3] - b[1]);   /* upright width of the game's letter */
     if (t == 0 && lay) {

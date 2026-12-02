@@ -744,7 +744,7 @@ static void put_vert(Vert *o, float x, float y, int r, int g, int b, float u, fl
  * a space apart) is drawn from where the game's first letter is, letter after letter at the HD font's
  * own advances, words a game space apart. (Held: the game may draw a word right to left.) */
 typedef struct {
-    int x, y, w, h, r, g, b, raw, semi, v0, cw, cu, gl, gr, semi_mode, mask, ax0, ay0, ax1, ay1;
+    int x, y, w, h, r, g, b, raw, semi, v0, cw, cu, gl, gr, cls, semi_mode, mask, ax0, ay0, ax1, ay1;
     u32 clut, tp, tw, hd[4];
     float ox, adv;
 } LayG;
@@ -760,17 +760,6 @@ static void lay_emit(void) {
     int n = s_nlay; s_nlay = 0;
     qsort(s_lay, (size_t)n, sizeof s_lay[0], lay_cmp);
     int sx0 = g_gpu.area_x0, sy0 = g_gpu.area_y0, sx1 = g_gpu.area_x1, sy1 = g_gpu.area_y1, ssm = g_gpu.semi_mode;
-    /* the game's usual gap between the ink of touching letters and its usual advance (these glyphs) */
-    int gaps[1024], advs[1024], ng = 0, na = 0;
-    for (int i = 0; i < n; i++) {
-        advs[na++] = s_lay[i].w;
-        if (i && s_lay[i - 1].y == s_lay[i].y && s_lay[i].x > s_lay[i - 1].x && s_lay[i].x <= s_lay[i - 1].x + s_lay[i - 1].w + 1)
-            gaps[ng++] = (s_lay[i].x + s_lay[i].gl) - (s_lay[i - 1].x + s_lay[i - 1].gr + 1);
-    }
-    int gap_med = 1, adv_med = 6;
-    if (ng >= 3) { qsort(gaps, (size_t)ng, sizeof(int), int_cmp); gap_med = gaps[ng / 2]; }
-    if (na) { qsort(advs, (size_t)na, sizeof(int), int_cmp); adv_med = advs[na / 2]; }
-    float sp_min = adv_med * 0.4f > 2 ? adv_med * 0.4f : 2;
     float pen = s_ll.pen;
     for (int i = 0; i < n; i++) {
         LayG *L = &s_lay[i];
@@ -781,13 +770,16 @@ static void lay_emit(void) {
         int py = P ? P->y : s_ll.y, ph = P ? P->h : s_ll.h, pend = P ? P->x + P->w : s_ll.end;
         int gap = L->x - pend;
         int cont = (P || s_ll.on) && py == L->y && ph == L->h && gap > -P_W(P) && gap <= 12;
-        /* a space the game set inside the glyph before (a comma and its space in one sprite): the
-         * ink gap well over the usual one */
+        /* a space the patch set inside a punctuation glyph (a comma and its space in one sprite): the
+         * ink gap after it beyond a pixel or two */
         float sp = 0;
-        if (cont && gap <= 1 && P) {
-            int ig = (L->x + L->gl) - (P->x + P->gr + 1) - gap_med;
-            if (ig >= sp_min) sp = (float)ig;
+        if (cont && gap <= 1 && P && P->cls == 2) {
+            int ig = (L->x + L->gl) - (P->x + P->gr + 1) - 1;
+            if (ig >= 2) sp = (float)ig;
         }
+        /* digits, and what follows one ("676/676", "4-6"), stay where the game sets them: columns of
+         * figures, right-aligned numbers */
+        if (L->cls == 1 || (P && P->cls == 1)) cont = 0;
         float qx = cont ? pen + (gap > 1 ? (float)gap : sp) - L->ox : (float)L->x;
         pen = qx + L->ox + L->adv;
         s_ll.on = 1; s_ll.y = L->y; s_ll.h = L->h; s_ll.end = L->x + L->w; s_ll.pen = pen;
@@ -873,7 +865,7 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     memset(s_cur_hd, 0, sizeof s_cur_hd);
     int text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd);
     LayG *L = s_nlay < (int)(sizeof s_lay / sizeof s_lay[0]) ? &s_lay[s_nlay] : NULL;
-    if (text && L && !g_gpu.flip_x && !g_gpu.flip_y && ht_lay(&L->ox, &L->adv, &L->cw, &L->cu, &L->gl, &L->gr)) {   /* held: laid out with its line */
+    if (text && L && !g_gpu.flip_x && !g_gpu.flip_y && ht_lay(&L->ox, &L->adv, &L->cw, &L->cu, &L->gl, &L->gr, &L->cls)) {   /* held: laid out with its line */
         L->x = x; L->y = y; L->w = w; L->h = h; L->r = r; L->g = g; L->b = b; L->raw = raw; L->semi = semi; L->v0 = v0;
         L->semi_mode = g_gpu.semi_mode; L->mask = g_gpu.mask_set;
         L->ax0 = g_gpu.area_x0; L->ay0 = g_gpu.area_y0; L->ax1 = g_gpu.area_x1; L->ay1 = g_gpu.area_y1;

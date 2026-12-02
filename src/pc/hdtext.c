@@ -47,6 +47,8 @@ static u32 mix64(u64 a) { a ^= a >> 33; a *= 0xff51afd7ed558ccdull; a ^= a >> 33
  * characters inside a picture): one palette index per HD pixel, made at s_K. The source texels and
  * what they are stay with it, so it can be made again at another scale or when its font settles. */
 typedef struct GFont GFont;
+/* a cell drawn at the HD font's own width: its pen origin and advance (cell pixels), the game's ink columns */
+typedef struct LayC { float ox, adv; signed char gl, gr, ok, cls; } LayC;   /* cls: 0 letter, 1 digit, 2 punctuation */
 typedef struct Ent {
     u64 img;                    /* hash of the uploaded image */
     s16 sx, sy, sw, sh;         /* the area, in texels of the image */
@@ -59,8 +61,7 @@ typedef struct Ent {
     int ax, ay; unsigned gen;   /* atlas place (gen == s_gen: valid) */
     int fail_K; unsigned fail_ver;   /* nothing could be drawn at this scale / font version */
     struct Ent *next_same;      /* other entries of the same image */
-    int lay, lay_gl, lay_gr; float lay_ox, lay_adv;   /* glyph laid out in a line: its pen origin in the cell and its
-                                         advance (cell pixels), 0 = drawn where the game's glyph is */
+    struct LayC *lc;            /* per cell, laid out in its line (NULL / !ok: drawn where the game's is) */
 } Ent;
 static Ent **s_tab; static int s_tab_cap, s_tab_n;    /* by image hash (first entry of a chain) */
 static Ent **s_all; static int s_all_n, s_all_cap;
@@ -693,6 +694,8 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     float wfac = 1.0f, cx = b[0] + ink_w * 0.5f;
     if (t == 0 && lay) {
         wfac = f->wfac > 0 ? f->wfac : 1.0f;
+        float lw = (box[2] - box[0]) * em * wfac, room = W - 1.5f;   /* (a wide 'W' narrowed to fit its cell) */
+        if (lw > room && lw > 0) wfac *= room / lw;
         float l = cx - (box[2] - box[0]) * em * wfac * 0.5f, r = cx + (box[2] - box[0]) * em * wfac * 0.5f;
         if (l < 0.5f) cx += 0.5f - l;                                /* inside the cell */
         else if (r > W - 1.5f && l - (r - (W - 1.5f)) >= 0.5f) cx -= r - (W - 1.5f);
@@ -1054,11 +1057,14 @@ static int ent_make(Ent *e) {
             if (TRACE) rt_log("[ht] U+%04X does not look like the game's glyph: kept", u);
             continue;
         }
-        if (e->kind == 0) {   /* a glyph cell: drawn at the HD font's own width, laid out in its line */
+        if (e->kind == 0 || e->kind == 1) {   /* glyph cells, font sheets: at the HD font's own width, laid out in their lines */
             Lay L;
             memset(tmp, 0, (size_t)cw * K * ch * K);
-            e->lay = cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, &L);
-            if (e->lay) { e->lay_ox = L.ox; e->lay_adv = L.adv; e->lay_gl = L.gl; e->lay_gr = L.gr; }
+            if (!e->lc) e->lc = (LayC *)calloc((size_t)n, sizeof(LayC));
+            LayC *c = &e->lc[k];
+            c->ok = (signed char)cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, &L);
+            if (c->ok) { c->ox = L.ox; c->adv = L.adv; c->gl = (signed char)L.gl; c->gr = (signed char)L.gr;
+                         c->cls = (signed char)(u < 128 && isdigit((int)u) ? 1 : u < 128 && strchr(",.!?;:", (int)u) ? 2 : 0); }
             else cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, NULL);
         }
         for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);
@@ -1193,11 +1199,12 @@ int ht_blank(u32 tp, int umin, int vmin, int umax, int vmax) {
         if ((g_vram[((by + v) & 511) * VRAM_W + ((bx + u / 4) & 1023)] >> ((u & 3) * 4)) & 15) return 0;
     return 1;
 }
-static Ent *s_lk; static int s_lk_u;   /* the entry ht_lookup last found (for ht_lay) */
-int ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr) {
+static Ent *s_lk; static int s_lk_u, s_lk_k, s_lk_cw;   /* what ht_lookup last found (for ht_lay): entry, cell */
+int ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr, int *cls) {
     Ent *e = s_lk;
-    if (!e || e->kind != 0 || !e->lay) return 0;
-    *ox = e->lay_ox; *adv = e->lay_adv; *cw = e->sw; *cu = s_lk_u; *gl = e->lay_gl; *gr = e->lay_gr;
+    if (!e || s_lk_k < 0 || !e->lc || !e->lc[s_lk_k].ok) return 0;
+    const LayC *c = &e->lc[s_lk_k];
+    *ox = c->ox; *adv = c->adv; *cw = s_lk_cw; *cu = s_lk_u; *gl = c->gl; *gr = c->gr; *cls = c->cls;
     return 1;
 }
 int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {
@@ -1245,7 +1252,16 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
     out[1] = (u32)e->K;
     out[2] = ((u32)(ou + e->sx) & 0xFFFF) | ((u32)(ov + e->sy) << 16);
     out[3] = (u32)e->sw | ((u32)e->sh << 16);
-    s_lk = e; s_lk_u = ou + e->sx;
+    s_lk = e; s_lk_k = -1;
+    if (e->kind == 0) { s_lk_k = 0; s_lk_u = ou + e->sx; s_lk_cw = e->sw; }
+    else if (e->kind == 1) {   /* a sheet: the sprite must be one cell, from its left column */
+        const int cw = FONT_SHEETS[e->def].cw, ch = FONT_SHEETS[e->def].ch, cols = FONT_SHEETS[e->def].cols;
+        int ru = u0 - e->sx, rv = v0 - e->sy;
+        if (ru >= 0 && rv >= 0 && ru % cw == 0 && (u1 - e->sx) / cw == ru / cw && (v1 - e->sy) / ch == rv / ch) {
+            int k = (rv / ch) * cols + ru / cw;
+            if (k < cols * FONT_SHEETS[e->def].rows) { s_lk_k = k; s_lk_u = ou + e->sx + ru; s_lk_cw = cw; }
+        }
+    }
     s_hits++;
     return 1;
 }

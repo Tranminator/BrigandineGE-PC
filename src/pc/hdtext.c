@@ -437,12 +437,16 @@ static int ink_box(const u8 *idx, int W, int h, const int kind[16], const int kd
     return 1;
 }
 
+/* a full-width Latin letter / digit / sign (the game's text is Shift-JIS: its names are mostly these)
+ * as the ASCII one it stands for, which the HD font draws */
+static unsigned latin(unsigned u) { return u >= 0xFF01 && u <= 0xFF5E ? u - 0xFEE0 : u; }
 static int is_cjk(unsigned u) { return (u >= 0x3041 && u <= 0x30FA) || (u >= 0x4E00 && u <= 0x9FFF); }
 static int is_tall_latin(unsigned u) { return u < 128 && u && strchr("ABDEFHIKLMNPRTUVWXYZbdfhklt14", (int)u); }
 static int on_baseline_latin(unsigned u) { return u < 128 && u && (isalnum((int)u) && !strchr("gjpqyQ", (int)u)); }
 
 /* size and baseline samples of one glyph */
 static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u) {
+    u = latin(u);
     int interior, kind[16], kdx[16], kdy[16], b[4];
     float box[4];
     int fill[16];
@@ -674,6 +678,7 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
  * advances; else the letter fills the game's letter */
 typedef struct { float ox, adv; int gl, gr; } Lay;   /* gl, gr: the game's ink columns */
 static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u8 *out, int ostride, Lay *lay) {
+    u = latin(u);
     Rules R;
     if (!cell_rules(f, idx, W, h, &R)) return 0;
     const int *b = R.b;
@@ -1064,7 +1069,7 @@ static int ent_make(Ent *e) {
             LayC *c = &e->lc[k];
             c->ok = (signed char)cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, &L);
             if (c->ok) { c->ox = L.ox; c->adv = L.adv; c->gl = (signed char)L.gl; c->gr = (signed char)L.gr;
-                         c->cls = (signed char)(u < 128 && isdigit((int)u) ? 1 : u < 128 && strchr(",.!?;:", (int)u) ? 2 : 0); }
+                         unsigned a = latin(u); c->cls = (signed char)(a < 128 && isdigit((int)a) ? 1 : a < 128 && a && strchr(",.!?;:", (int)a) ? 2 : 0); }
             else cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, NULL);
         }
         for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);

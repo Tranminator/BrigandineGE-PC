@@ -498,13 +498,12 @@ static int font_publish(GFont *f) {
     for (int c = 1; c < 16; c++) {
         if (!(f->cnt[c] > 0) || c == interior) continue;
         outline |= kind[c] == 3;
-        sh_dn |= kind[c] == 2 && kdy[c] > 0;
-        sh_up |= kind[c] == 2 && kdy[c] < 0;
+        sh_dn |= (kind[c] == 2 || kind[c] == 4) && kdy[c] > 0;
+        sh_up |= (kind[c] == 2 || kind[c] == 4) && kdy[c] < 0;
     }
-    /* (a drop shadow / highlight beyond a descender or ascender may be cut by the cell, as the
-     * game's own often is: only an outline keeps its row) */
-    int pad_t = outline, pad_b = outline;
-    (void)sh_dn; (void)sh_up;
+    /* room for an outline (a native pixel) or a drop shadow (SHADOW_D: half a one) beyond the
+     * ascenders / descenders, so the cell cuts neither the letters nor their shadow */
+    float pad_t = outline ? 1.0f : sh_up ? 0.5f : 0, pad_b = outline ? 1.0f : sh_dn ? 0.5f : 0;
     float wf_unit = f->wf_n >= 3 ? medianf(f->wf_s, f->wf_n) : 0;   /* the game's width, cell px per em unit */
     for (int t = 0; t < 2; t++) {
         float em = f->em_n[t] ? medianf(f->em_s[t], f->em_n[t]) : 0;
@@ -599,14 +598,17 @@ static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
     }
     return ink_box(idx, W, h, r->kind, r->kdx, r->kdy, r->b);
 }
-/* coverage made bolder by rad HD pixels */
-static u8 *embolden(u8 *cov, int PW, int PH, int rad) {
-    if (rad < 1) return cov;
+/* coverage made bolder by rx HD pixels sideways, ry up and down (an ellipse) */
+static u8 *embolden(u8 *cov, int PW, int PH, int rx, int ry) {
+    if (rx < 1 && ry < 1) return cov;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
     u8 *d = (u8 *)malloc((size_t)PW * PH);
+    float ax = rx > 0 ? 1.0f / ((float)rx * rx) : 0, ay = ry > 0 ? 1.0f / ((float)ry * ry) : 0;
     for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
         int m = 0;
-        for (int dy = -rad; dy <= rad && m < 255; dy++) for (int dx = -rad; dx <= rad; dx++) {
-            if (dx * dx + dy * dy > rad * rad) continue;
+        for (int dy = -ry; dy <= ry && m < 255; dy++) for (int dx = -rx; dx <= rx; dx++) {
+            if (dx * dx * ax + dy * dy * ay > 1.0f) continue;
             int xx = X + dx, yy = Y + dy;
             if (xx >= 0 && yy >= 0 && xx < PW && yy < PH && cov[yy * PW + xx] > m) m = cov[yy * PW + xx];
         }
@@ -615,6 +617,20 @@ static u8 *embolden(u8 *cov, int PW, int PH, int rad) {
     free(cov);
     return d;
 }
+/* the HD letters as bold as the game's (its stroke st, cell pixels; the HD font's stem at this size),
+ * and a letter drawn narrower than the font (wf < 1) made bolder sideways by what that took from its
+ * upright strokes: the stems of an 'm' squeezed into the game's width stay as thick as its bars */
+static u8 *weight(u8 *cov, int PW, int PH, int K, float st, float stem, float wf) {
+    float base = st > 0 ? (st - stem) * 0.5f : 0;
+    if (base < 0) base = 0;
+    if (base > 0.5f) base = 0.5f;
+    float side = base + (wf < 1 ? stem * (1 - wf) * 0.5f : 0);
+    if (side > 0.5f) side = 0.5f;
+    return embolden(cov, PW, PH, (int)floorf(side * K + 0.5f), (int)floorf(base * K + 0.5f));
+}
+/* a drop shadow's distance from the letter, HD pixels: half a native pixel (the game's whole pixel
+ * is as thick as its strokes; beside the finer HD strokes it would look heavy) */
+#define SHADOW_D(K) ((K) / 2 > 0 ? (K) / 2 : 1)
 /* the cell's colours around the smooth letters in cov (PW x PH, K x the cell): fill (row by row for a
  * gradient), lit / dark edges, drop shadow, outline; 0 elsewhere (or keep = what out had) */
 static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 *out, int ostride, int keep) {
@@ -626,9 +642,10 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
             /* lit / dark sides: half a native pixel (the smooth strokes are thinner than the cell's 2-pixel ones) */
             for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 1 && !G(X - r->kdx[c] * K / 2, Y - r->kdy[c] * K / 2)) { v = c; break; }
         } else {
-            for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 2 && G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; }
+            int D = SHADOW_D(K);
+            for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 2 && G(X - r->kdx[c] * D, Y - r->kdy[c] * D)) { v = c; break; }
             for (int c = 1; c < 16 && !v; c++) if (r->cnt[c] && r->kind[c] == 4 &&
-                (G(X - r->kdx[c] * K, Y) || G(X, Y - r->kdy[c] * K) || G(X - r->kdx[c] * K, Y - r->kdy[c] * K))) { v = c; break; }
+                (G(X - r->kdx[c] * D, Y) || G(X, Y - r->kdy[c] * D) || G(X - r->kdx[c] * D, Y - r->kdy[c] * D))) { v = c; break; }
             for (int c = 1; c < 16 && !v; c++) if (r->cnt[c] && r->kind[c] == 3) {   /* within one native pixel of the glyph */
                 for (int dy = -K; dy <= K && !v; dy += 2) for (int dx = -K; dx <= K && !v; dx += 2)
                     if (dx * dx + dy * dy <= K * K && G(X + dx, Y + dy)) v = c;
@@ -663,14 +680,12 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
         if (hi > 1.4f) hi = 1.4f;
         if (wfac < lo) wfac = lo;
         if (wfac > hi) wfac = hi;
+        float bw = box[2] - box[0], mw = ink_w + 1.5f;   /* (as kanji_hd_draw caps it) */
+        if (bw > 0 && bw * em * wfac > mw) { wfac = mw / (bw * em); if (wfac < 0.8f) wfac = 0.8f; }
     }
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
     if (!kanji_hd_draw(u, K, W, h, b[0] + ink_w * 0.5f, base, em, wfac, ink_w + 1.5f, light, cov)) { free(cov); return 0; }
-    if (f->stroke > 0 && t == 0) {
-        /* as bold as the game's letters: the HD font's stem ('l' at this size) against the cells' strokes */
-        int rad = (int)floorf((f->stroke - hd_stem(em, light)) * 0.5f * K + 0.5f);
-        cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
-    }
+    if (t == 0) cov = weight(cov, PW, PH, K, f->stroke, hd_stem(em, light), wfac);
     cell_paint(&R, cov, PW, PH, K, out, ostride, 0);
     free(cov);
     return 1;
@@ -775,10 +790,7 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     }
     free(g);
     if (!drawn) { free(cov); return 0; }
-    if (f->stroke > 0 && !plain) {
-        int rad = (int)floorf((f->stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f);
-        cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
-    }
+    if (!plain) cov = weight(cov, PW, PH, K, f->stroke, hd_stem(sy, light), 1.0f);
     cell_paint(&R, cov, PW, PH, K, out, ostride, 1);
     free(cov);
     return 1;

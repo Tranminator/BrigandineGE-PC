@@ -675,7 +675,7 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     if (t == 0 && f->wfac > 0) {
         float hw = (box[2] - box[0]) * em;
         wfac = hw > 0 ? ink_w / hw : f->wfac;
-        float lo = f->wfac * 0.93f, hi = f->wfac * 1.45f;   /* (squeezed more, diagonals and stems get thin) */
+        float lo = f->wfac * 0.85f, hi = f->wfac * 1.45f;
         if (hi < 1.0f) hi = 1.0f;
         if (hi > 1.4f) hi = 1.4f;
         if (wfac < lo) wfac = lo;

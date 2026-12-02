@@ -30,6 +30,7 @@ int  ht_blank(u32 tp, int umin, int vmin, int umax, int vmax);   /* a 4-bit spri
 unsigned ht_atlas(void);                             /* GL_R8 texture of HD cells (palette indices) */
 void ht_gl_reset(void);                              /* GL objects are being destroyed */
 void ht_stats(char *buf, int n);
+int  ht_imm(u32 addr, s32 *value);                   /* a game layout constant the HD UI moves (hook_list "imm:"; ws_imm asks first) */
 const char *kanji_hd_family_name(int f);             /* kanji.cpp: font family names, NULL past the last */
 
 #ifdef __cplusplus

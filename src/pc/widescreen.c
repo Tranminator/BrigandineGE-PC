@@ -19,6 +19,7 @@
 #include "hle.h"
 #include "gpu_hw.h"
 #include "settings.h"
+#include "hdtext.h"
 
 #define OVL_ID_ADDR  0x800B6838u
 #define WS_SMAP_BOX_PX 129   /* the strategy camera box half width on its nearest row (3.22 columns x ~40 px) */
@@ -193,6 +194,7 @@ int hook_f_ov2_800B96F4(Ctx *c) {
  * the right, so with the map edge between 320 and 320 + E nothing filled the wide side. On the wide
  * battle map those constants move out by E. */
 s32 ws_imm(u32 addr, s32 value) {
+    if (ht_imm(addr, &value)) return value;          /* the HD UI moves some of the layout itself */
     if (!s_map_wide) return value;
     u32 ovl = rd32(OVL_ID_ADDR);
     if (addr >= 0x800B0000u) {                        /* strategy map camera follow box (ov1) */

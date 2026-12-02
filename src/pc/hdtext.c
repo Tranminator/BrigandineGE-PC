@@ -257,8 +257,9 @@ struct GFont {
     float inter[16][16][NRULE], uni[16][16][NRULE];   /* [fill][colour][rule]: each colour against each possible fill */
     float em_s[2][64], bl_s[2][64]; int em_n[2], bl_n[2], em_tall[2];
     float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
+    float br_s[64]; int br_n;    /* bar thickness samples (cell pixels) */
     float wf_s[64]; int wf_n;    /* width samples: the game's letter width per em unit of the HD letter */
-    float em[2], base[2], stroke, wfac;   /* published (0 = none yet) */
+    float em[2], base[2], stroke, bar, wfac;   /* published (0 = none yet); stroke: stems' width, bar: bars' thickness */
     int sig; unsigned ver;
     int nodesc;                  /* its characters have no descenders (a row of digits / capitals) */
 };
@@ -464,8 +465,16 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
             for (int k = 0; k < nh; k++) fh[k] = (float)hr[k];
             for (int k = 0; k < nv; k++) fv[k] = (float)vr[k];
             float mh = medianf(fh, nh), mv = medianf(fv, nv);
-            (void)mv;   /* the upright strokes (stems) give a font's weight, as hd_stem measures the HD font's */
+            /* the upright strokes (stems) give a font's weight sideways, as hd_stem measures the HD
+             * font's; the bars its weight up and down (a pixel font's bars are often thinner than its
+             * stems: 2-pixel stems, 1-pixel bars) */
             push_sample(f->st_s, &f->st_n, mh);
+            {   /* bars: the shorter upright runs (the long ones go down a stem) */
+                float sv[64]; memcpy(sv, fv, sizeof(float) * (size_t)nv);
+                for (int i = 1; i < nv; i++) { float v = sv[i]; int j = i; while (j > 0 && sv[j - 1] > v) { sv[j] = sv[j - 1]; j--; } sv[j] = v; }
+                push_sample(f->br_s, &f->br_n, sv[nv / 4]);
+            }
+            (void)mv;
         }
     }
     int fnt = kanji_hd_box(u, box);
@@ -552,6 +561,10 @@ static int font_publish(GFont *f) {
     if (f->st_n) {
         float st = medianf(f->st_s, f->st_n);
         if (fabsf(st - f->stroke) > 0.25f) { f->stroke = st; changed = 1; }
+    }
+    if (f->br_n) {
+        float br = medianf(f->br_s, f->br_n);
+        if (fabsf(br - f->bar) > 0.25f) { f->bar = br; changed = 1; }
     }
     if (changed) f->ver++;
     return changed;
@@ -717,7 +730,13 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     if (t == 0) {
         float stem = hd_stem(em, light), want = f->stroke > stem ? f->stroke : stem;
         if (want > stem + 0.6f) want = stem + 0.6f;   /* (bolder closes the counters of small letters: a 6 like an 8) */
-        float ry = (want - stem) * 0.5f, rx = (want - stem * wfac) * 0.5f;
+        if (!light) want = stem;   /* a heavy font is drawn in the HD bold, already its weight: made bolder still,
+                                    * small letters / digits fill in (the game's 2-pixel stems in a 5-pixel digit) */
+        /* up and down to the game's bars (not its stems: 1-pixel bars thickened to 2 close the
+         * counters of a 6, 8, 9) */
+        float bar = f->bar > 0 ? f->bar : f->stroke, wantb = bar > stem ? bar : stem;
+        if (wantb > want) wantb = want;
+        float ry = (wantb - stem) * 0.5f, rx = (want - stem * wfac) * 0.5f;
         cov = morph(cov, PW, PH, (int)lrintf(rx * K), (int)lrintf(ry * K));
     }
     cell_paint(&R, cov, PW, PH, K, out, ostride, 0);
@@ -1093,7 +1112,7 @@ static void glyph_add(u64 img, unsigned u, int x, int y, int w, int h) {
     e->f = gfont(W, h);
     ent_learn(e);
     font_publish(e->f);
-    if (TRACE) rt_log("[ht] glyph U+%04X cell %dx%d em %.2f base %.2f width %.2f stroke %.2f", u, W, h, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke);
+    if (TRACE) rt_log("[ht] glyph U+%04X cell %dx%d em %.2f base %.2f width %.2f stroke %.2f bar %.2f", u, W, h, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar);
 }
 /* a known font image: its entries */
 static int fontimg_add(u64 img, int x, int y, int w, int h) {
@@ -1105,7 +1124,7 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         read_texels(x, y, 0, 0, w * 4, h, e->src);
         e->f = gfont(1000 + f, FONT_SHEETS[f].ch);
         ent_learn(e); font_publish(e->f);
-        rt_log("[ht] font sheet %016llx: em %.2f, baseline %.2f, width %.2f, stroke %.2f", (unsigned long long)img, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke);
+        rt_log("[ht] font sheet %016llx: em %.2f, baseline %.2f, width %.2f, stroke %.2f, bar %.2f", (unsigned long long)img, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar);
     }
     for (int f = 0; f < NROW; f++) if (FONT_ROWS[f].img == img && FONT_ROWS[f].w == w && FONT_ROWS[f].h == h) {
         found = 1;
@@ -1118,7 +1137,7 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         e->f = gfont(2000 + f, FONT_ROWS[f].ch);
         e->f->nodesc = !strpbrk(FONT_ROWS[f].chars, "gjpqy");
         ent_learn(e); font_publish(e->f);
-        rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0]);
+        rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f, stroke %.2f, bar %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0], e->f->stroke, e->f->bar);
     }
     if (img == UI_IMG && w == 128 && h == 256) {
         int have = 0;

@@ -645,6 +645,36 @@ static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
         if (!m) return 0;
         if (r->interior != m) { r->kind[m] = 0; r->interior = m; }
     }
+    /* a colour on one side of this character only (a slash's dark side: the font's outline colour,
+     * or one the font's rules don't know, taken for a second fill colour): a shadow to that side
+     * here, else the HD character comes out ringed, or striped, in it */
+    for (int c = 1; c < 16; c++) {
+        if (c == r->interior || !r->cnt[c] || (r->kind[c] != 3 && r->kind[c] != 0)) continue;
+        int nring = 0, hit = 0;
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+            int v = IX(j, i);
+            if (v == r->interior) continue;
+            int near = 0;
+            for (int dy = -1; dy <= 1 && !near; dy++) for (int dx = -1; dx <= 1; dx++) {
+                int jj = j + dy, ii = i + dx;
+                if (jj >= 0 && ii >= 0 && jj < h && ii < W && IX(jj, ii) == r->interior) { near = 1; break; }
+            }
+            if (near) { nring++; hit += v == c; }
+        }
+        if (r->kind[c] == 3 && (!nring || hit * 10 >= nring * 6)) continue;
+        int best = -1, bn = 0;
+        for (int d = 0; d < 8; d++) {
+            int n = 0;
+            for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+                if (IX(j, i) != c) continue;
+                int jj = j - GD[d][1], ii = i - GD[d][0], j2 = j + GD[d][1], i2 = i + GD[d][0];
+                int beyond = j2 >= 0 && i2 >= 0 && j2 < h && i2 < W && IX(j2, i2) == r->interior;   /* (a fill row between two of the fill's: no shadow) */
+                if (jj >= 0 && ii >= 0 && jj < h && ii < W && IX(jj, ii) == r->interior && !beyond) n++;
+            }
+            if (n > bn) { bn = n; best = d; }
+        }
+        if (best >= 0 && bn * 10 >= r->cnt[c] * 8) { r->kind[c] = 2; r->kdx[c] = GD[best][0]; r->kdy[c] = GD[best][1]; }
+    }
     cell_fill(idx, W, h, &r->interior, r->kind, r->fill);
     for (int c = 1; c < 16; c++) r->nfill += r->fill[c] && r->cnt[c];
     for (int j = 0; j < h && j < 16; j++) {   /* the fill colour of each row: its commonest fill colour */
@@ -777,6 +807,17 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
         if (digit && f->dig_w > 0 && em > 0) wfac = f->dig_w / em;   /* (one width for all the figures) */
         if (wfac < 0.6f) wfac = 0.6f;
         if (wfac > 1.6f) wfac = 1.6f;
+        if (u == '/' && box[3] > box[1] && hw > 0) {
+            /* a slash takes the game's slash's box, both ways: its slope is the pixel font's (a
+             * flat 5-pixel one between figures, where the HD font's stands tall and thin: a dark
+             * hairline with gaps either side) */
+            em = ink_h / (box[3] - box[1]);
+            base = (float)(b[3] + 1) + box[1] * em;
+            /* (its middle line across the game's: the HD stroke is thicker than the game's 1 pixel) */
+            float sw = hd_stem(em, f->stroke > 0 && f->stroke < 1.5f) * 1.3f;
+            wfac = (ink_w - 1 + sw) / ((box[2] - box[0]) * em);
+            if (wfac > 4) wfac = 4;
+        }
     } else if (lay) return 0;
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
     kanji_hd_set_slant(lean, base - 0.36f * em);   /* (about the letters' middle: their centre stays) */

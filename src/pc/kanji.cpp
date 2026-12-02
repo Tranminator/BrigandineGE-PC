@@ -325,6 +325,11 @@ extern "C" float kanji_hd_adv(unsigned u) {
     return adv * stbtt_ScaleForMappingEmToPixels(fi, 1.0f);
 }
 
+// a slant for the HD letters drawn next (an italic pixel font): columns moved right per row up, about
+// row `ref` (cell pixels from the top); 0 = upright
+static float s_slant, s_slant_ref;
+extern "C" void kanji_hd_set_slant(float slant, float ref) { s_slant = slant; s_slant_ref = ref; }
+
 // Smooth glyph for HD text, typeset: unicode `u` drawn into a (W*K) x (H*K) coverage image
 // (0..255) at `em` cell pixels per em, its baseline on row `base` and its ink centred on column
 // `cx` (cell pixels), widened by wfac (the game's letters are wider than the HD font's). Wider than `max_w`: narrowed (down to 80 %), never made smaller, so all the
@@ -349,6 +354,17 @@ extern "C" int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float ba
     for (int y = 0; y < h; y++) {
         int ry = oy + y;
         if (ry < 0 || ry >= H * K) continue;
+        if (s_slant != 0) {   // sheared: each row moved right by its height over the reference row
+            float d = s_slant * (s_slant_ref * K - (ry + 0.5f));
+            int di = (int)floorf(d); float fr = d - di;
+            for (int x = -1; x <= w; x++) {
+                int a = x >= 0 && x < w ? bmp[y * w + x] : 0, b = x - 1 >= 0 && x - 1 < w ? bmp[y * w + x - 1] : 0;
+                int v = (int)lrintf(a * (1 - fr) + b * fr);   // (sample at x - fr)
+                int rx = ox + x + di;
+                if (v && rx >= 0 && rx < W * K && v > out[ry * W * K + rx]) out[ry * W * K + rx] = (unsigned char)v;
+            }
+            continue;
+        }
         for (int x = 0; x < w; x++) {
             int rx = ox + x;
             if (rx < 0 || rx >= W * K) continue;

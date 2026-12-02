@@ -17,6 +17,7 @@ unsigned kanji_sjis_unicode(unsigned sjis);
 int kanji_hd_box(unsigned u, float box[4]);
 void kanji_hd_vext(float *asc, float *desc, int caps);
 int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w, int light, unsigned char *out);
+void kanji_hd_set_slant(float slant, float ref);
 float kanji_hd_adv(unsigned u);
 int kanji_hd_set_family(int f);
 float kanji_hd_min_width(void);
@@ -259,8 +260,11 @@ struct GFont {
     float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
     float br_s[64]; int br_n;    /* bar thickness samples (cell pixels) */
     float dc_s[64]; int dc_n;    /* digits' ink centres (cell pixels) */
+    float sl_s[64]; int sl_n;    /* slant samples (columns right per row up) */
+    float ds_s[64]; int ds_n;    /* the digits' slant samples (a font's figures may lean where its letters don't) */
+    float dw_s[64]; int dw_n;    /* digits' width (cell pixels per em unit of the HD digit) */
     float wf_s[64]; int wf_n;    /* width samples: the game's letter width per em unit of the HD letter */
-    float em[2], base[2], stroke, bar, wfac, dig_cx;   /* published (0 = none yet); stroke: stems' width, bar: bars' thickness */
+    float em[2], base[2], stroke, bar, wfac, dig_cx, slant, dig_w, dig_sl;   /* published (0 = none yet); stroke: stems' width, bar: bars' thickness */
     int sig; unsigned ver;
     int nodesc;                  /* its characters have no descenders (a row of digits / capitals) */
 };
@@ -456,6 +460,23 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
     cell_fill(idx, W, h, &interior, kind, fill);
     if (!ink_box(idx, W, h, kind, kdx, kdy, b)) return;
     if (u < 128 && isdigit((int)u) && u != '1') push_sample(f->dc_s, &f->dc_n, (b[0] + b[2] + 1) * 0.5f);
+    {   /* slant: the letter's pixels in its upper half against its lower half (an italic pixel font's
+         * lean right going up; upright letters lean either way and even out over the font) */
+        double xt = 0, yt = 0, nt = 0, xb = 0, yb = 0, nb = 0;
+        float mid = (b[1] + b[3]) * 0.5f;
+        for (int j = b[1]; j <= b[3]; j++) for (int i = b[0]; i <= b[2]; i++) {
+            if (!IX(j, i) || !(kind[IX(j, i)] <= 1 || fill[IX(j, i)])) continue;
+            if (j < mid) { xt += i; yt += j; nt++; } else if (j > mid) { xb += i; yb += j; nb++; }
+        }
+        if (nt > 0 && nb > 0 && b[3] - b[1] >= 4 && (u >= 128 || !strchr("1/\\7LJjf()<>,.'-", (int)u))) {
+            double dy = yb / nb - yt / nt;
+            if (dy > 1) {
+                float sv = (float)((xt / nt - xb / nb) / dy);
+                push_sample(f->sl_s, &f->sl_n, sv);
+                if (u < 128 && isdigit((int)u)) push_sample(f->ds_s, &f->ds_n, sv);
+            }
+        }
+    }
     {   /* stroke width: the median horizontal run of the letter's pixels (its stems' width) */
         int hr[64], vr[64], nh = 0, nv = 0;
         #define LET(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W && IX(j, i) && (kind[IX(j, i)] <= 1 || fill[IX(j, i)]))
@@ -498,7 +519,9 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
         float em = medianf(f->em_s[t], f->em_n[t]);
         push_sample(f->bl_s[t], &f->bl_n[t], (float)(b[3] + 1) + box[1] * em);
         /* width: letters of some width only (an 'i' or 'l' says little) */
-        float hw = (box[2] - box[0]) * em, iw = (float)(b[2] - b[0] + 1);
+        float lean = u < 128 && isdigit((int)u) ? f->dig_sl : f->slant;
+        float hw = (box[2] - box[0]) * em, iw = (float)(b[2] - b[0] + 1) - lean * (b[3] - b[1]);   /* (an italic letter's lean is not its width) */
+        if (t == 0 && u < 128 && isdigit((int)u) && u != '1' && box[2] > box[0]) push_sample(f->dw_s, &f->dw_n, iw / (box[2] - box[0]));
         /* (kept per em unit: the size published may be smaller than the one measured) */
         if (t == 0 && hw >= 3 && iw >= 4 && !strchr("iljIJ1fr", (int)u)) push_sample(f->wf_s, &f->wf_n, iw / (box[2] - box[0]));
     }
@@ -563,6 +586,20 @@ static int font_publish(GFont *f) {
     if (f->st_n) {
         float st = medianf(f->st_s, f->st_n);
         if (fabsf(st - f->stroke) > 0.25f) { f->stroke = st; changed = 1; }
+    }
+    if (f->sl_n >= 5) {   /* an italic font: lean clearly over a pixel in the letter's height */
+        float sl = medianf(f->sl_s, f->sl_n);
+        sl = sl > 0.12f ? sl : 0;
+        if (fabsf(sl - f->slant) > 0.04f) { f->slant = sl; changed = 1; }
+    }
+    if (f->ds_n >= 4) {
+        float sl = medianf(f->ds_s, f->ds_n);
+        sl = sl > 0.12f ? sl : 0;
+        if (fabsf(sl - f->dig_sl) > 0.04f) { f->dig_sl = sl; changed = 1; }
+    }
+    if (f->dw_n >= 3) {
+        float dw = medianf(f->dw_s, f->dw_n);
+        if (fabsf(dw - f->dig_w) > 0.03f * dw) { f->dig_w = dw; changed = 1; }
     }
     if (f->dc_n >= 3) {
         float dc = medianf(f->dc_s, f->dc_n);
@@ -718,8 +755,14 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     /* figures are set in columns: every digit on the font's one centre (a pixel 7 drawn a pixel off
      * its cell's middle is not moved over with it: "6 76") */
     if (t == 0 && u < 128 && isdigit((int)u) && f->dig_cx > 0) cx = f->dig_cx;
+    int digit = t == 0 && u < 128 && isdigit((int)u);
+    float lean = t != 0 ? 0 : digit ? f->dig_sl : f->slant;
+    float ink_wu = ink_w - lean * (b[3] - b[1]);   /* upright width of the game's letter */
     if (t == 0 && lay) {
         wfac = f->wfac > 0 ? f->wfac : 1.0f;
+        /* figures at the game's own figure width (wider or narrower than its letters: the status
+         * screen's 676 spaced out in its slots) */
+        if (digit && f->dig_w > 0 && em > 0) wfac = f->dig_w / em;
         float lw = (box[2] - box[0]) * em * wfac, room = W - 1.5f;   /* (a wide 'W' narrowed to fit its cell) */
         if (lw > room && lw > 0) wfac *= room / lw;
         float l = cx - (box[2] - box[0]) * em * wfac * 0.5f, r = cx + (box[2] - box[0]) * em * wfac * 0.5f;
@@ -730,12 +773,16 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
         lay->gl = b[0]; lay->gr = b[2];
     } else if (t == 0) {
         float hw = (box[2] - box[0]) * em;
-        wfac = hw > 0 ? ink_w / hw : (f->wfac > 0 ? f->wfac : 1.0f);
+        wfac = hw > 0 ? ink_wu / hw : (f->wfac > 0 ? f->wfac : 1.0f);
+        if (digit && f->dig_w > 0 && em > 0) wfac = f->dig_w / em;   /* (one width for all the figures) */
         if (wfac < 0.6f) wfac = 0.6f;
         if (wfac > 1.6f) wfac = 1.6f;
     } else if (lay) return 0;
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
-    if (!kanji_hd_draw(u, K, W, h, cx, base, em, wfac, 1e9f, light, cov)) { free(cov); return 0; }
+    kanji_hd_set_slant(lean, base - 0.36f * em);   /* (about the letters' middle: their centre stays) */
+    int drew = kanji_hd_draw(u, K, W, h, cx, base, em, wfac, 1e9f, light, cov);
+    kanji_hd_set_slant(0, 0);
+    if (!drew) { free(cov); return 0; }
     if (t == 0) {
         float stem = hd_stem(em, light), want = f->stroke > stem ? f->stroke : stem;
         if (want > stem + 0.6f) want = stem + 0.6f;   /* (bolder closes the counters of small letters: a 6 like an 8) */
@@ -778,7 +825,7 @@ static int run_measure(const char *text, int len, Run *r) {
  * part is laid out over its own ink in the picture (the gaps between the original's ink columns), so
  * no letter spills into the neighbouring sprite */
 /* a row of labels in one picture is set in one font: its size, baseline, width and weight (gsy 0: none) */
-typedef struct { float sy, base, w, stroke; } LGroup;
+typedef struct { float sy, base, w, stroke, slant; } LGroup;
 static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain, const LGroup *G) {
     int save = s_ixs; s_ixs = W;
     Rules R;
@@ -835,14 +882,14 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     if (uy1 <= uy0) return 0;
     float ink_h = (float)(b[3] - b[1] + 1), sy = ink_h / (uy1 - uy0);
     float base = (float)(b[3] + 1) + uy0 * sy;
-    float stroke = f->stroke;
-    if (G && G->sy > 0) { sy = G->sy; base = G->base; stroke = G->stroke; }
+    float stroke = f->stroke, slant = f->slant;
+    if (G && G->sy > 0) { sy = G->sy; base = G->base; stroke = G->stroke; slant = G->slant; }
     int PW = W * K, PH = h * K, light = !plain && stroke > 0 && stroke < 1.5f, drawn = 0;
     u8 *cov = (u8 *)calloc((size_t)PW * PH, 1), *g = (u8 *)malloc((size_t)PW * PH);
     for (int p = 0; p < np; p++) {
         Run r;
         if (!run_measure(part[p], plen[p], &r)) continue;
-        float ink_w = (float)(px1[p] - px0[p] + 1), sx = ink_w / (r.x1 - r.x0);
+        float ink_w = (float)(px1[p] - px0[p] + 1) - slant * ink_h, sx = ink_w / (r.x1 - r.x0);
         if (G && G->sy > 0) {   /* the row's width, narrowed only where the label's room is shorter */
             float gx = sy * G->w;
             sx = gx < (ink_w + 1.0f) / (r.x1 - r.x0) ? gx : (ink_w + 1.0f) / (r.x1 - r.x0);
@@ -853,7 +900,10 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
         for (int k = 0; k < r.n; k++) {
             if (!r.has[k]) continue;
             float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx;
-            if (!kanji_hd_draw((unsigned char)part[p][k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, g)) continue;
+            kanji_hd_set_slant(slant, base - 0.36f * sy);
+            int dr = kanji_hd_draw((unsigned char)part[p][k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, g);
+            kanji_hd_set_slant(0, 0);
+            if (!dr) continue;
             for (int i = 0; i < PW * PH; i++) if (g[i] > cov[i]) cov[i] = g[i];
             drawn = 1;
         }
@@ -891,7 +941,7 @@ static const struct { const char *text; int x, y, w, h, plaque; } LABELS[] = {
     { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
     { "Mana", 256, 152, 23, 10 }, { "Hp.", 288, 152, 14, 10 }, { "Mp.", 304, 152, 14, 10 }, { "Str.", 320, 152, 16, 10 },
-    { "Int.", 336, 152, 16, 10 }, { "Agl.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 22, 10 },
+    { "Int.", 336, 152, 16, 10 }, { "Agi.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 22, 10 },
     { "Exp.", 414, 152, 18, 10 }, { "Rune.", 448, 152, 21, 10 }, { "Item", 256, 168, 20, 8 }, { "Action", 280, 168, 28, 8 },
     { "Profile", 312, 168, 28, 8 }, { "Hex|MP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 448, 168, 30, 8 },
     { "Select", 480, 168, 28, 8 }, { "Action|List", 416, 200, 43, 8 }, { "Back", 464, 200, 21, 8 }, { "Next", 488, 200, 21, 8 },
@@ -1042,7 +1092,7 @@ static void label_debug(const Ent *e, const u8 *px, int K) {   /* BRIG_HD_LABELD
  * game's pixel labels are (each fitted to its own ink, "Agl." with its descender came out smaller than
  * "Str.", a label with a heavier pixel or two bolder) */
 static void label_group(const Ent *e, LGroup *G) {
-    float bs[64], tp[64], ws[64], st[64]; int nb = 0, nt = 0, nw = 0, ns = 0, desc_any = 0;
+    float bs[64], tp[64], iw[64], rw[64], ws[64], st[64]; int nb = 0, nt = 0, nw = 0, ns = 0, desc_any = 0;
     memset(G, 0, sizeof *G);
     for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
         if (q->kind != 3 || LABELS[q->def].y != LABELS[e->def].y || LABELS[q->def].h != LABELS[e->def].h ||
@@ -1064,7 +1114,7 @@ static void label_group(const Ent *e, LGroup *G) {
         tp[nt++] = (float)R.b[1];
         if (!strpbrk(one, "gjpqy")) bs[nb++] = (float)(R.b[3] + 1);
         else desc_any = 1;
-        if (!strchr(LABELS[q->def].text, '|')) ws[nw++] = (float)(R.b[2] - R.b[0] + 1) / (r.x1 - r.x0);
+        if (!strchr(LABELS[q->def].text, '|')) { iw[nw] = (float)(R.b[2] - R.b[0] + 1); rw[nw++] = r.x1 - r.x0; }
         if (q->f->stroke > 0) st[ns++] = q->f->stroke;
     }
     if (nt < 3 || !nb || !nw) return;
@@ -1080,8 +1130,10 @@ static void label_group(const Ent *e, LGroup *G) {
         float bot = (float)(e->sh - 1), mx = (bot - top) / (cap - desc);
         if (G->sy > mx) { G->sy = mx; G->base = top + cap * mx; }
     }
-    G->w = medianf(ws, nw) / G->sy;
     G->stroke = ns ? medianf(st, ns) : 0;
+    G->slant = 0;   /* (a label's lean can't be told from its whole word: the game's labels stand upright) */
+    for (int k = 0; k < nw; k++) ws[k] = (iw[k] - G->slant * (G->base - top)) / rw[k];   /* (upright width: less the lean over the letters' height) */
+    G->w = medianf(ws, nw) / G->sy;
 }
 static int label_make(Ent *e, u8 *px, int K) {
     int W = e->sw, h = e->sh, PW = W * K;
@@ -1188,7 +1240,7 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         read_texels(x, y, 0, 0, w * 4, h, e->src);
         e->f = gfont(1000 + f, FONT_SHEETS[f].ch);
         ent_learn(e); font_publish(e->f);
-        rt_log("[ht] font sheet %016llx: em %.2f, baseline %.2f, width %.2f, stroke %.2f, bar %.2f", (unsigned long long)img, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar);
+        rt_log("[ht] font sheet %016llx: em %.2f, baseline %.2f, width %.2f, stroke %.2f, bar %.2f, slant %.2f, digits %.2f", (unsigned long long)img, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar, e->f->slant, e->f->dig_w);
     }
     for (int f = 0; f < NROW; f++) if (FONT_ROWS[f].img == img && FONT_ROWS[f].w == w && FONT_ROWS[f].h == h) {
         found = 1;
@@ -1201,7 +1253,7 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         e->f = gfont(2000 + f, FONT_ROWS[f].ch);
         e->f->nodesc = !strpbrk(FONT_ROWS[f].chars, "gjpqy");
         ent_learn(e); font_publish(e->f);
-        rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f, stroke %.2f, bar %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0], e->f->stroke, e->f->bar);
+        rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f, stroke %.2f, bar %.2f, slant %.2f / %.2f, digits %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0], e->f->stroke, e->f->bar, e->f->slant, e->f->dig_sl, e->f->dig_w);
     }
     if (img == UI_IMG && w == 128 && h == 256) {
         int have = 0;

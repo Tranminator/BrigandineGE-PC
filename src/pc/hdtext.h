@@ -23,10 +23,14 @@ void ht_on_copy(int sx, int sy, int dx, int dy, int w, int h);
 void ht_on_reset(void);                              /* VRAM replaced wholesale (state load, resync) */
 /* HD cell for a textured primitive: 1 and the 4 vertex words for the text shader when there is one */
 int  ht_lookup(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]);
+/* after a hit: the glyph is laid out in its line (its pen origin and advance in cell pixels, the cell's
+ * width and its first texel column in the page); 0 = drawn where the game draws it */
+int  ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr);   /* gl, gr: the game's ink columns */
+int  ht_blank(u32 tp, int umin, int vmin, int umax, int vmax);   /* a 4-bit sprite drawing nothing */
 unsigned ht_atlas(void);                             /* GL_R8 texture of HD cells (palette indices) */
 void ht_gl_reset(void);                              /* GL objects are being destroyed */
 void ht_stats(char *buf, int n);
-const char *kanji_hd_family_name(int f);             /* kanji.cpp: font family names, NULL past the last */                     /* one line for the settings window */
+const char *kanji_hd_family_name(int f);             /* kanji.cpp: font family names, NULL past the last */
 
 #ifdef __cplusplus
 }

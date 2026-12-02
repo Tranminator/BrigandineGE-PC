@@ -59,6 +59,8 @@ typedef struct Ent {
     int ax, ay; unsigned gen;   /* atlas place (gen == s_gen: valid) */
     int fail_K; unsigned fail_ver;   /* nothing could be drawn at this scale / font version */
     struct Ent *next_same;      /* other entries of the same image */
+    int lay, lay_gl, lay_gr; float lay_ox, lay_adv;   /* glyph laid out in a line: its pen origin in the cell and its
+                                         advance (cell pixels), 0 = drawn where the game's glyph is */
 } Ent;
 static Ent **s_tab; static int s_tab_cap, s_tab_n;    /* by image hash (first entry of a chain) */
 static Ent **s_all; static int s_all_n, s_all_cap;
@@ -666,7 +668,11 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
     #undef G
 }
 
-static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u8 *out, int ostride) {
+/* lay != NULL: the letter at its own width (the font's one ratio, no fit to the game's letter), its
+ * pen origin and advance returned there (cell pixels), for laying a line out with the HD font's
+ * advances; else the letter fills the game's letter */
+typedef struct { float ox, adv; int gl, gr; } Lay;   /* gl, gr: the game's ink columns */
+static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u8 *out, int ostride, Lay *lay) {
     Rules R;
     if (!cell_rules(f, idx, W, h, &R)) return 0;
     const int *b = R.b;
@@ -684,15 +690,23 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
      * strokes are then brought to one weight for the whole font (a letter squeezed to the game's
      * width has thinner stems, one stretched thicker): stems made as thick as the game's (at least
      * the HD font's own), sideways for what the width changed, up and down for the bars */
-    float wfac = 1.0f;
-    if (t == 0) {
+    float wfac = 1.0f, cx = b[0] + ink_w * 0.5f;
+    if (t == 0 && lay) {
+        wfac = f->wfac > 0 ? f->wfac : 1.0f;
+        float l = cx - (box[2] - box[0]) * em * wfac * 0.5f, r = cx + (box[2] - box[0]) * em * wfac * 0.5f;
+        if (l < 0.5f) cx += 0.5f - l;                                /* inside the cell */
+        else if (r > W - 1.5f && l - (r - (W - 1.5f)) >= 0.5f) cx -= r - (W - 1.5f);
+        lay->ox = cx - (box[0] + box[2]) * 0.5f * em * wfac;
+        lay->adv = kanji_hd_adv(u) * em * wfac;
+        lay->gl = b[0]; lay->gr = b[2];
+    } else if (t == 0) {
         float hw = (box[2] - box[0]) * em;
         wfac = hw > 0 ? ink_w / hw : (f->wfac > 0 ? f->wfac : 1.0f);
         if (wfac < 0.6f) wfac = 0.6f;
         if (wfac > 1.6f) wfac = 1.6f;
-    }
+    } else if (lay) return 0;
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
-    if (!kanji_hd_draw(u, K, W, h, b[0] + ink_w * 0.5f, base, em, wfac, 1e9f, light, cov)) { free(cov); return 0; }
+    if (!kanji_hd_draw(u, K, W, h, cx, base, em, wfac, 1e9f, light, cov)) { free(cov); return 0; }
     if (t == 0) {
         float stem = hd_stem(em, light), want = f->stroke > stem ? f->stroke : stem;
         if (want > stem + 0.6f) want = stem + 0.6f;   /* (bolder closes the counters of small letters: a 6 like an 8) */
@@ -1035,10 +1049,17 @@ static int ent_make(Ent *e) {
         if (cx + cw > e->sw || cy + ch > e->sh || u <= ' ') continue;
         cell_of(e, cx, cy, cw, ch, idx);
         memset(tmp, 0, (size_t)cw * K * ch * K);
-        if (!cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K)) continue;
+        if (!cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, NULL)) continue;
         if (!glyph_matches(idx, cw, ch, tmp, cw * K, K)) {
             if (TRACE) rt_log("[ht] U+%04X does not look like the game's glyph: kept", u);
             continue;
+        }
+        if (e->kind == 0) {   /* a glyph cell: drawn at the HD font's own width, laid out in its line */
+            Lay L;
+            memset(tmp, 0, (size_t)cw * K * ch * K);
+            e->lay = cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, &L);
+            if (e->lay) { e->lay_ox = L.ox; e->lay_adv = L.adv; e->lay_gl = L.gl; e->lay_gr = L.gr; }
+            else cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, NULL);
         }
         for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);
         done++;
@@ -1164,8 +1185,24 @@ void ht_on_reset(void) {
 }
 
 /* ------------------------------------------------------------------ drawing */
+/* a small 4-bit sprite whose texels are all 0 (transparent: draws nothing, such as a space) */
+int ht_blank(u32 tp, int umin, int vmin, int umax, int vmax) {
+    if (((tp >> 7) & 3) != 0 || umax - umin > 31 || vmax - vmin > 31 || umax < umin || vmax < vmin) return 0;
+    int bx = (tp & 15) * 64, by = ((tp >> 4) & 1) * 256;
+    for (int v = vmin; v <= vmax; v++) for (int u = umin; u <= umax; u++)
+        if ((g_vram[((by + v) & 511) * VRAM_W + ((bx + u / 4) & 1023)] >> ((u & 3) * 4)) & 15) return 0;
+    return 1;
+}
+static Ent *s_lk; static int s_lk_u;   /* the entry ht_lookup last found (for ht_lay) */
+int ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr) {
+    Ent *e = s_lk;
+    if (!e || e->kind != 0 || !e->lay) return 0;
+    *ox = e->lay_ox; *adv = e->lay_adv; *cw = e->sw; *cu = s_lk_u; *gl = e->lay_gl; *gr = e->lay_gr;
+    return 1;
+}
 int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {
     (void)clut;
+    s_lk = NULL;
     if (!s_on || !s_nreg || ((tp >> 7) & 3) != 0) return 0;   /* text is 4-bit */
     int bx = (tp & 15) * 64, by = ((tp >> 4) & 1) * 256;
     int x0 = bx + umin / 4, x1 = bx + umax / 4, y0 = by + vmin, y1 = by + vmax;
@@ -1208,6 +1245,7 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
     out[1] = (u32)e->K;
     out[2] = ((u32)(ou + e->sx) & 0xFFFF) | ((u32)(ov + e->sy) << 16);
     out[3] = (u32)e->sw | ((u32)e->sh << 16);
+    s_lk = e; s_lk_u = ou + e->sx;
     s_hits++;
     return 1;
 }

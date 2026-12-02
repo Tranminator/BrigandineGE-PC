@@ -416,7 +416,12 @@ static void vram_from_wide(Rc r) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+static void lay_emit(void);
+static int s_nlay;   /* glyphs held for laying out (lay_emit) */
+/* the line drawn last (kept between holds: a space the game draws as a blank sprite ends a hold) */
+static struct { int on, y, h, end; float pen; } s_ll;
 static void flush(void) {
+    lay_emit();
     if (!s_nverts) { s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; return; }
     int to_wide = wide_ensure() && is_buffer_area(s_ax0, s_ay0, s_ax1, s_ay1);
     /* each batch is drawn once: a screen shown wide into the wide canvas only, a 4:3 screen into the
@@ -659,7 +664,7 @@ int hw_set_scale(int scale) {
 
 int hw_scale(void) { return g_hw_on ? s_scale : 1; }
 int hw_max_scale(void) { init_once(); return s_max_scale; }
-void hw_invalidate(void) { s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
+void hw_invalidate(void) { s_nlay = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
 
 /* ------------------------------------------------------------------ primitive intake */
 static void begin_prim(int semi_mode_needed, int text) {
@@ -733,8 +738,84 @@ static void put_vert(Vert *o, float x, float y, int r, int g, int b, float u, fl
     memcpy(o->hd, s_cur_hd, sizeof o->hd);
 }
 
+/* HD glyphs laid out in their lines. The game sets each letter at the advance of its own pixel font
+ * (often a fixed one); the HD letters, at their own widths, look uneven there (an 'l' alone in an
+ * 8-pixel slot). Consecutive glyph sprites are held back, then each line (glyphs on a row, touching or
+ * a space apart) is drawn from where the game's first letter is, letter after letter at the HD font's
+ * own advances, words a game space apart. (Held: the game may draw a word right to left.) */
+typedef struct {
+    int x, y, w, h, r, g, b, raw, semi, v0, cw, cu, gl, gr, semi_mode, mask, ax0, ay0, ax1, ay1;
+    u32 clut, tp, tw, hd[4];
+    float ox, adv;
+} LayG;
+static LayG s_lay[1024];
+#define P_W(P) ((P) ? (P)->w : 1)   /* (touching letters: the next starts after the last's start) */
+static int int_cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+static int lay_cmp(const void *a, const void *b) {
+    const LayG *p = (const LayG *)a, *q = (const LayG *)b;
+    return p->y != q->y ? p->y - q->y : p->x - q->x;
+}
+static void lay_emit(void) {
+    if (!s_nlay) return;
+    int n = s_nlay; s_nlay = 0;
+    qsort(s_lay, (size_t)n, sizeof s_lay[0], lay_cmp);
+    int sx0 = g_gpu.area_x0, sy0 = g_gpu.area_y0, sx1 = g_gpu.area_x1, sy1 = g_gpu.area_y1, ssm = g_gpu.semi_mode;
+    /* the game's usual gap between the ink of touching letters and its usual advance (these glyphs) */
+    int gaps[1024], advs[1024], ng = 0, na = 0;
+    for (int i = 0; i < n; i++) {
+        advs[na++] = s_lay[i].w;
+        if (i && s_lay[i - 1].y == s_lay[i].y && s_lay[i].x > s_lay[i - 1].x && s_lay[i].x <= s_lay[i - 1].x + s_lay[i - 1].w + 1)
+            gaps[ng++] = (s_lay[i].x + s_lay[i].gl) - (s_lay[i - 1].x + s_lay[i - 1].gr + 1);
+    }
+    int gap_med = 1, adv_med = 6;
+    if (ng >= 3) { qsort(gaps, (size_t)ng, sizeof(int), int_cmp); gap_med = gaps[ng / 2]; }
+    if (na) { qsort(advs, (size_t)na, sizeof(int), int_cmp); adv_med = advs[na / 2]; }
+    float sp_min = adv_med * 0.4f > 2 ? adv_med * 0.4f : 2;
+    float pen = s_ll.pen;
+    for (int i = 0; i < n; i++) {
+        LayG *L = &s_lay[i];
+        /* the same line: letters touching (a word), or after a space as wide as the game's (the next
+         * word follows the HD words at the game's space); a wider gap (another column) starts again
+         * where the game's letter is */
+        const LayG *P = i > 0 ? &s_lay[i - 1] : NULL;
+        int py = P ? P->y : s_ll.y, ph = P ? P->h : s_ll.h, pend = P ? P->x + P->w : s_ll.end;
+        int gap = L->x - pend;
+        int cont = (P || s_ll.on) && py == L->y && ph == L->h && gap > -P_W(P) && gap <= 12;
+        /* a space the game set inside the glyph before (a comma and its space in one sprite): the
+         * ink gap well over the usual one */
+        float sp = 0;
+        if (cont && gap <= 1 && P) {
+            int ig = (L->x + L->gl) - (P->x + P->gr + 1) - gap_med;
+            if (ig >= sp_min) sp = (float)ig;
+        }
+        float qx = cont ? pen + (gap > 1 ? (float)gap : sp) - L->ox : (float)L->x;
+        pen = qx + L->ox + L->adv;
+        s_ll.on = 1; s_ll.y = L->y; s_ll.h = L->h; s_ll.end = L->x + L->w; s_ll.pen = pen;
+        g_gpu.area_x0 = L->ax0; g_gpu.area_y0 = L->ay0; g_gpu.area_x1 = L->ax1; g_gpu.area_y1 = L->ay1; g_gpu.semi_mode = L->semi_mode;
+        memcpy(s_cur_hd, L->hd, sizeof s_cur_hd);
+        begin_prim(L->semi ? L->semi_mode : -1, 1);
+        u32 flags = 1u | (L->raw ? 2u : 0) | (L->semi ? 4u : 0) | (L->mask ? 8u : 0);
+        int lu0 = L->cu, lu1 = L->cu + L->cw - 1, lv0 = L->v0, lv1 = L->v0 + L->h - 1;
+        u32 info[4] = { (L->tp & 0x1FF) | (flags << 16), L->clut & 0xFFFF, L->tw,
+                        (u32)lu0 | ((u32)lv0 << 8) | ((u32)lu1 << 16) | ((u32)lv1 << 24) };
+        float x0 = qx, x1 = qx + (float)L->cw, y0 = (float)L->y, y1 = (float)(L->y + L->h);
+        float ul = (float)L->cu, ur = (float)(L->cu + L->cw), vt = (float)L->v0, vb = (float)(L->v0 + L->h);
+        Vert *o = alloc_verts(6);
+        put_vert(&o[0], x0, y0, L->r, L->g, L->b, ul, vt, info);
+        put_vert(&o[1], x1, y0, L->r, L->g, L->b, ur, vt, info);
+        put_vert(&o[2], x0, y1, L->r, L->g, L->b, ul, vb, info);
+        put_vert(&o[3], x1, y0, L->r, L->g, L->b, ur, vt, info);
+        put_vert(&o[4], x1, y1, L->r, L->g, L->b, ur, vb, info);
+        put_vert(&o[5], x0, y1, L->r, L->g, L->b, ul, vb, info);
+        add_reads(L->tp, L->clut, lu0, lv0, lu1, lv1);
+    }
+    memset(s_cur_hd, 0, sizeof s_cur_hd);
+    g_gpu.area_x0 = sx0; g_gpu.area_y0 = sy0; g_gpu.area_x1 = sx1; g_gpu.area_y1 = sy1; g_gpu.semi_mode = ssm;
+}
+
 void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut) {
     if (!ready()) return;
+    lay_emit();
     int umin = 255, vmin = 255, umax = 0, vmax = 0;
     for (int i = 0; i < nv; i++) {
         if (v[i].u < umin) umin = v[i].u;
@@ -791,6 +872,20 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     u32 tp = g_gpu.texpage;
     memset(s_cur_hd, 0, sizeof s_cur_hd);
     int text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd);
+    LayG *L = s_nlay < (int)(sizeof s_lay / sizeof s_lay[0]) ? &s_lay[s_nlay] : NULL;
+    if (text && L && !g_gpu.flip_x && !g_gpu.flip_y && ht_lay(&L->ox, &L->adv, &L->cw, &L->cu, &L->gl, &L->gr)) {   /* held: laid out with its line */
+        L->x = x; L->y = y; L->w = w; L->h = h; L->r = r; L->g = g; L->b = b; L->raw = raw; L->semi = semi; L->v0 = v0;
+        L->semi_mode = g_gpu.semi_mode; L->mask = g_gpu.mask_set;
+        L->ax0 = g_gpu.area_x0; L->ay0 = g_gpu.area_y0; L->ax1 = g_gpu.area_x1; L->ay1 = g_gpu.area_y1;
+        L->clut = clut; L->tp = tp; L->tw = tw_bits(); memcpy(L->hd, s_cur_hd, sizeof L->hd);
+        s_nlay++;
+        memset(s_cur_hd, 0, sizeof s_cur_hd);
+        HwV c[2] = { { x, y, 0, 0, 0, 0, 0 }, { x + w - 1, y + h - 1, 0, 0, 0, 0, 0 } };
+        before_sw_write(prim_bounds(c, 2));
+        return;
+    }
+    /* (a blank sprite between held glyphs, a space, draws nothing: the line goes on) */
+    if (!(s_nlay && textured && !text && ht_blank(tp, lu0, lv0, lu1, lv1))) lay_emit();
     begin_prim(semi ? g_gpu.semi_mode : -1, text);
     u32 flags = (textured ? 1u : 0) | (raw ? 2u : 0) | (semi ? 4u : 0) | (g_gpu.mask_set ? 8u : 0);
     if (!textured && x <= 0 && x + w >= 320) flags |= 16u;   /* screen-wide: widened on the wide canvas */
@@ -812,6 +907,7 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
 
 void hw_line(HwV a, HwV b, int gouraud, int semi) {
     if (!ready()) return;
+    lay_emit();
     int dx = abs(b.x - a.x), dy = abs(b.y - a.y);
     int n = dx > dy ? dx : dy;
     if (n > 1023) return;
@@ -842,6 +938,7 @@ void hw_line(HwV a, HwV b, int gouraud, int semi) {
 /* ------------------------------------------------------------------ VRAM transfers */
 void hw_pre_write(int x, int y, int w, int h) {
     if (!ready()) return;
+    lay_emit();
     Rc r = rc_make(x, y, w, h);
     if (list_hit(&s_reads, r)) flush();
 }
@@ -861,6 +958,7 @@ void hw_pic_strip(int x, int w, u32 tpage, u32 clut) {
 }
 void hw_upload(int x, int y, int w, int h) {
     if (!ready()) return;
+    lay_emit();
     /* a whole 320x240 picture uploaded into a display buffer: an event picture (side fill below) */
     if (x == 0 && w == 320 && h == 240 && (y == 0 || y == 240)) {
         int b = y / 240;
@@ -991,6 +1089,7 @@ int hw_display_is_wide(void) { return s_last_wide; }
 int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
     if (!ready()) return 0;
     flush();
+    s_ll.on = 0;
     s_last_wide = 0;
     extern int g_ws_screen;   /* widescreen.c: this screen draws past its 320 pixels */
     if (!show_vram && g_ws_screen && wide_on() && g_gpu.disp_x == 0 && g_gpu.disp_w == WS_BUF_W && g_gpu.disp_h == 240 &&

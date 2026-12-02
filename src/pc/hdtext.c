@@ -506,13 +506,12 @@ static int font_publish(GFont *f) {
     for (int c = 1; c < 16; c++) {
         if (!(f->cnt[c] > 0) || c == interior) continue;
         outline |= kind[c] == 3;
-        sh_dn |= kind[c] == 2 && kdy[c] > 0;
-        sh_up |= kind[c] == 2 && kdy[c] < 0;
+        sh_dn |= (kind[c] == 2 || kind[c] == 4) && kdy[c] > 0;   /* (4: a right+down shadow) */
+        sh_up |= (kind[c] == 2 || kind[c] == 4) && kdy[c] < 0;
     }
-    /* (a drop shadow / highlight beyond a descender or ascender may be cut by the cell, as the
-     * game's own often is: only an outline keeps its row) */
-    int pad_t = outline, pad_b = outline;
-    (void)sh_dn; (void)sh_up;
+    /* an outline, a drop shadow below or a highlight above keeps its row inside the cell: a
+     * descender's shadow ('g', 'y') is not cut off */
+    int pad_t = outline || sh_up, pad_b = outline || sh_dn;
     float wf_unit = f->wf_n >= 3 ? medianf(f->wf_s, f->wf_n) : 0;   /* the game's width, cell px per em unit */
     for (int t = 0; t < 2; t++) {
         float em = f->em_n[t] ? medianf(f->em_s[t], f->em_n[t]) : 0;

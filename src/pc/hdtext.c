@@ -615,6 +615,26 @@ static u8 *embolden(u8 *cov, int PW, int PH, int rad) {
     free(cov);
     return d;
 }
+/* coverage made bolder by rx HD pixels sideways and ry up and down (an ellipse) */
+static u8 *embolden2(u8 *cov, int PW, int PH, int rx, int ry) {
+    if (rx < 1 && ry < 1) return cov;
+    if (rx == ry) return embolden(cov, PW, PH, rx);
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
+    u8 *d = (u8 *)malloc((size_t)PW * PH);
+    float ax = rx > 0 ? 1.0f / ((float)rx * rx) : 0, ay = ry > 0 ? 1.0f / ((float)ry * ry) : 0;
+    for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+        int m = 0;
+        for (int dy = -ry; dy <= ry && m < 255; dy++) for (int dx = -rx; dx <= rx; dx++) {
+            if (dx * dx * ax + dy * dy * ay > 1.0f) continue;
+            int xx = X + dx, yy = Y + dy;
+            if (xx >= 0 && yy >= 0 && xx < PW && yy < PH && cov[yy * PW + xx] > m) m = cov[yy * PW + xx];
+        }
+        d[Y * PW + X] = (u8)m;
+    }
+    free(cov);
+    return d;
+}
 /* the cell's colours around the smooth letters in cov (PW x PH, K x the cell): fill (row by row for a
  * gradient), lit / dark edges, drop shadow, outline; 0 elsewhere (or keep = what out had) */
 static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 *out, int ostride, int keep) {
@@ -652,24 +672,33 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     float base = f->base[t] != 0 ? f->base[t] : (float)(b[3] + 1) + box[1] * em;
     int PW = W * K, PH = h * K;
     u8 *cov = (u8 *)malloc((size_t)PW * PH);
-    /* width: each letter as wide as the game's (within limits around the font's own ratio), so the
-     * gaps between letters stay as in the game */
-    float wfac = 1.0f;
-    if (t == 0 && f->wfac > 0) {
-        float hw = (box[2] - box[0]) * em;
-        wfac = hw > 0 ? ink_w / hw : f->wfac;
-        float lo = f->wfac * 0.85f, hi = f->wfac * 1.45f;
-        if (hi < 1.0f) hi = 1.0f;
-        if (hi > 1.4f) hi = 1.4f;
-        if (wfac < lo) wfac = lo;
-        if (wfac > hi) wfac = hi;
+    /* width: one ratio for every letter of the font (each letter stretched or squeezed to the game's
+     * own width made its upright strokes thick or thin: an 'm' squeezed, a 'c' stretched), centred on
+     * the game's letter; only a letter wider than its room (the game's ink and its spacing) is
+     * narrowed, and made bolder sideways by what that took from its upright strokes */
+    float wfac = 1.0f, squeeze = 1.0f;
+    if (t == 0) {
+        wfac = f->wfac > 0 ? f->wfac : 1.0f;
+        float bw = box[2] - box[0], mw = ink_w + 1.5f;
+        if (bw > 0 && bw * em * wfac > mw) {
+            squeeze = mw / (bw * em * wfac);
+            if (squeeze < 0.75f) squeeze = 0.75f;
+            wfac *= squeeze;
+        }
     }
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
-    if (!kanji_hd_draw(u, K, W, h, b[0] + ink_w * 0.5f, base, em, wfac, ink_w + 1.5f, light, cov)) { free(cov); return 0; }
-    if (f->stroke > 0 && t == 0) {
-        /* as bold as the game's letters: the HD font's stem ('l' at this size) against the cells' strokes */
-        int rad = (int)floorf((f->stroke - hd_stem(em, light)) * 0.5f * K + 0.5f);
-        cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
+    if (!kanji_hd_draw(u, K, W, h, b[0] + ink_w * 0.5f, base, em, wfac, 1e9f, light, cov)) { free(cov); return 0; }
+    if (t == 0) {
+        /* as bold as the game's letters: the HD font's stem ('l' at this size) against the cells' strokes;
+         * a narrowed letter also sideways by the stem width it lost */
+        float stem = hd_stem(em, light);
+        float rad = f->stroke > 0 ? (f->stroke - stem) * 0.5f : 0;
+        if (rad < 0) rad = 0;
+        float side = rad + stem * (1 - squeeze) * 0.5f;
+        int ry = (int)floorf(rad * K + 0.5f), rx = (int)floorf(side * K + 0.5f);
+        if (ry > K / 2) ry = K / 2;
+        if (rx > K / 2 + K / 4) rx = K / 2 + K / 4;
+        cov = embolden2(cov, PW, PH, rx, ry);
     }
     cell_paint(&R, cov, PW, PH, K, out, ostride, 0);
     free(cov);

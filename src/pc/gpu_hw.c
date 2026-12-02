@@ -170,7 +170,8 @@ static const char FS_TEXT[] =
     "  vec2 uc = clamp(v_uv, lo, hi - 0.001);\n"
     "  ivec2 org = ivec2(int(v_hd.z & 0xFFFFu), int(v_hd.z >> 16)), sz = ivec2(int(v_hd.w & 0xFFFFu), int(v_hd.w >> 16));\n"
     "  int k = int(v_hd.y);\n"
-    "  ivec2 p = clamp(ivec2(floor((uc - vec2(org)) * float(k))), ivec2(0), sz * k - 1);\n"
+    "  ivec2 p = ivec2(floor((uc - vec2(org)) * float(k)));\n"
+    "  if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, sz * k))) discard;\n"   /* (a blank margin of the sprite past the redrawn area) */
     "  uint ix = uint(texelFetch(u_atlas, ivec2(int(v_hd.x & 0xFFFFu), int(v_hd.x >> 16)) + p, 0).r * 255.0 + 0.5);\n"
     "  if (ix == 0u) discard;\n"
     "  uint clut = v_info.y;\n"

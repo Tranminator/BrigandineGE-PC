@@ -777,7 +777,9 @@ static int run_measure(const char *text, int len, Run *r) {
 /* a label's text: '|' splits it into parts the game may draw as separate sprites ("Hex|MP"); each
  * part is laid out over its own ink in the picture (the gaps between the original's ink columns), so
  * no letter spills into the neighbouring sprite */
-static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain) {
+/* a row of labels in one picture is set in one font: its size, baseline, width and weight (gsy 0: none) */
+typedef struct { float sy, base, w, stroke; } LGroup;
+static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain, const LGroup *G) {
     int save = s_ixs; s_ixs = W;
     Rules R;
     int ok = cell_rules(f, idx, W, h, &R);
@@ -833,12 +835,18 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     if (uy1 <= uy0) return 0;
     float ink_h = (float)(b[3] - b[1] + 1), sy = ink_h / (uy1 - uy0);
     float base = (float)(b[3] + 1) + uy0 * sy;
-    int PW = W * K, PH = h * K, light = !plain && f->stroke > 0 && f->stroke < 1.5f, drawn = 0;
+    float stroke = f->stroke;
+    if (G && G->sy > 0) { sy = G->sy; base = G->base; stroke = G->stroke; }
+    int PW = W * K, PH = h * K, light = !plain && stroke > 0 && stroke < 1.5f, drawn = 0;
     u8 *cov = (u8 *)calloc((size_t)PW * PH, 1), *g = (u8 *)malloc((size_t)PW * PH);
     for (int p = 0; p < np; p++) {
         Run r;
         if (!run_measure(part[p], plen[p], &r)) continue;
         float ink_w = (float)(px1[p] - px0[p] + 1), sx = ink_w / (r.x1 - r.x0);
+        if (G && G->sy > 0) {   /* the row's width, narrowed only where the label's room is shorter */
+            float gx = sy * G->w;
+            sx = gx < (ink_w + 1.0f) / (r.x1 - r.x0) ? gx : (ink_w + 1.0f) / (r.x1 - r.x0);
+        }
         if (sx < sy * 0.6f) sx = sy * 0.6f;
         if (sx > sy * 1.6f) sx = sy * 1.6f;
         float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx) * 0.5f;          /* centred if the width was clamped */
@@ -852,8 +860,8 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     }
     free(g);
     if (!drawn) { free(cov); return 0; }
-    if (f->stroke > 0 && !plain) {
-        int rad = (int)floorf((f->stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f);
+    if (stroke > 0 && !plain) {
+        int rad = (int)floorf((stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f);
         cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
     }
     cell_paint(&R, cov, PW, PH, K, out, ostride, 1);
@@ -883,11 +891,11 @@ static const struct { const char *text; int x, y, w, h, plaque; } LABELS[] = {
     { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
     { "Mana", 256, 152, 23, 10 }, { "Hp.", 288, 152, 14, 10 }, { "Mp.", 304, 152, 14, 10 }, { "Str.", 320, 152, 16, 10 },
-    { "Int.", 336, 152, 16, 10 }, { "Agl.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 21, 10 },
+    { "Int.", 336, 152, 16, 10 }, { "Agl.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 22, 10 },
     { "Exp.", 414, 152, 18, 10 }, { "Rune.", 448, 152, 21, 10 }, { "Item", 256, 168, 20, 8 }, { "Action", 280, 168, 28, 8 },
     { "Profile", 312, 168, 28, 8 }, { "Hex|MP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 448, 168, 30, 8 },
     { "Select", 480, 168, 28, 8 }, { "Action|List", 416, 200, 43, 8 }, { "Back", 464, 200, 21, 8 }, { "Next", 488, 200, 21, 8 },
-    { "EXPERT!", 416, 208, 35, 8 }, { "SKILL", 454, 208, 26, 8 }, { "Decide", 481, 208, 27, 8 },
+    { "EXPERT!", 416, 208, 35, 8 }, { "SKILL", 454, 208, 26, 8 }, { "Decide", 480, 208, 28, 8 },
 };
 #define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
 #define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
@@ -1030,12 +1038,59 @@ static void label_debug(const Ent *e, const u8 *px, int K) {   /* BRIG_HD_LABELD
     }
     fclose(f);
 }
+/* the labels in e's row of the picture (same top and height, same kind): one font for all, as the
+ * game's pixel labels are (each fitted to its own ink, "Agl." with its descender came out smaller than
+ * "Str.", a label with a heavier pixel or two bolder) */
+static void label_group(const Ent *e, LGroup *G) {
+    float bs[64], tp[64], ws[64], st[64]; int nb = 0, nt = 0, nw = 0, ns = 0, desc_any = 0;
+    memset(G, 0, sizeof *G);
+    for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
+        if (q->kind != 3 || LABELS[q->def].y != LABELS[e->def].y || LABELS[q->def].h != LABELS[e->def].h ||
+            LABELS[q->def].plaque != LABELS[e->def].plaque || nt >= 64) continue;
+        int W = q->sw, h = q->sh;
+        u8 *txt = (u8 *)malloc((size_t)W * h), *bg = (u8 *)malloc((size_t)W * h);
+        label_split(q, txt, bg);
+        int save = s_ixs; s_ixs = W;
+        Rules R;
+        int ok = cell_rules(q->f, txt, W, h, &R);
+        s_ixs = save;
+        free(txt); free(bg);
+        if (!ok) continue;
+        char one[64]; int n = 0;
+        for (const char *c = LABELS[q->def].text; *c && n < 63; c++) if (*c != '|') one[n++] = *c;
+        one[n] = 0;
+        Run r;
+        if (!run_measure(one, n, &r)) continue;
+        tp[nt++] = (float)R.b[1];
+        if (!strpbrk(one, "gjpqy")) bs[nb++] = (float)(R.b[3] + 1);
+        else desc_any = 1;
+        if (!strchr(LABELS[q->def].text, '|')) ws[nw++] = (float)(R.b[2] - R.b[0] + 1) / (r.x1 - r.x0);
+        if (q->f->stroke > 0) st[ns++] = q->f->stroke;
+    }
+    if (nt < 3 || !nb || !nw) return;
+    float cap, nd;
+    kanji_hd_vext(&cap, &nd, 1);
+    G->base = medianf(bs, nb);
+    float top = medianf(tp, nt);
+    G->sy = (G->base - top) / cap;
+    if (G->sy <= 0) { G->sy = 0; return; }
+    if (desc_any) {   /* the HD descenders ('g' of "Agl.") whole above the cell's last row (its outline) */
+        float asc, desc;
+        kanji_hd_vext(&asc, &desc, 0);
+        float bot = (float)(e->sh - 1), mx = (bot - top) / (cap - desc);
+        if (G->sy > mx) { G->sy = mx; G->base = top + cap * mx; }
+    }
+    G->w = medianf(ws, nw) / G->sy;
+    G->stroke = ns ? medianf(st, ns) : 0;
+}
 static int label_make(Ent *e, u8 *px, int K) {
     int W = e->sw, h = e->sh, PW = W * K;
     u8 *txt = (u8 *)malloc((size_t)W * h), *base = (u8 *)malloc((size_t)W * h);
     label_split(e, txt, base);
     for (int Y = 0; Y < h * K; Y++) for (int X = 0; X < PW; X++) px[(size_t)Y * PW + X] = base[(Y / K) * W + X / K];
-    int ok = label_draw(e->f, txt, W, h, LABELS[e->def].text, K, px, PW, LABELS[e->def].plaque);
+    LGroup G;
+    label_group(e, &G);
+    int ok = label_draw(e->f, txt, W, h, LABELS[e->def].text, K, px, PW, LABELS[e->def].plaque, &G);
     if (TRACE) rt_log("[ht] label \"%s\" %s", LABELS[e->def].text, ok ? "redrawn" : "kept");
     free(txt); free(base);
     if (ok) label_debug(e, px, K);
@@ -1264,6 +1319,18 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
     Ent *e = ent_first(r->img);
     for (; e; e = e->next_same)
         if (u0 >= e->sx && u1 < e->sx + e->sw && v0 >= e->sy && v1 < e->sy + e->sh) break;
+    if (!e)   /* a label the game draws with a blank column or row more than its ink ("Mov.", "Decide") */
+        for (e = ent_first(r->img); e; e = e->next_same) {
+            if (e->kind != 3 || u0 > e->sx || v0 > e->sy || u1 < e->sx + e->sw - 1 || v1 < e->sy + e->sh - 1) continue;
+            if (u1 - u0 + 1 > e->sw + 4 || v1 - v0 + 1 > e->sh + 4) continue;
+            int blank = 1;
+            for (int v = vmin; v <= vmax && blank; v++) for (int u = umin; u <= umax; u++) {
+                int lu = u - ou, lv = v - ov;
+                if (lu >= e->sx && lu < e->sx + e->sw && lv >= e->sy && lv < e->sy + e->sh) continue;
+                if ((g_vram[((by + v) & 511) * VRAM_W + ((bx + u / 4) & 1023)] >> ((u & 3) * 4)) & 15) { blank = 0; break; }
+            }
+            if (blank) break;
+        }
     if (!e) return 0;
     if (!e->px || e->K != s_K || e->ver != e->f->ver) {   /* first use, other scale, or its font settled more */
         if (e->fail_K == s_K && e->fail_ver == e->f->ver) return 0;

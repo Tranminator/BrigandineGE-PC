@@ -258,8 +258,9 @@ struct GFont {
     float em_s[2][64], bl_s[2][64]; int em_n[2], bl_n[2], em_tall[2];
     float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
     float br_s[64]; int br_n;    /* bar thickness samples (cell pixels) */
+    float dc_s[64]; int dc_n;    /* digits' ink centres (cell pixels) */
     float wf_s[64]; int wf_n;    /* width samples: the game's letter width per em unit of the HD letter */
-    float em[2], base[2], stroke, bar, wfac;   /* published (0 = none yet); stroke: stems' width, bar: bars' thickness */
+    float em[2], base[2], stroke, bar, wfac, dig_cx;   /* published (0 = none yet); stroke: stems' width, bar: bars' thickness */
     int sig; unsigned ver;
     int nodesc;                  /* its characters have no descenders (a row of digits / capitals) */
 };
@@ -454,6 +455,7 @@ static void font_learn_metrics(GFont *f, const u8 *idx, int W, int h, unsigned u
     font_rules(f, &interior, kind, kdx, kdy);
     cell_fill(idx, W, h, &interior, kind, fill);
     if (!ink_box(idx, W, h, kind, kdx, kdy, b)) return;
+    if (u < 128 && isdigit((int)u) && u != '1') push_sample(f->dc_s, &f->dc_n, (b[0] + b[2] + 1) * 0.5f);
     {   /* stroke width: the median horizontal run of the letter's pixels (its stems' width) */
         int hr[64], vr[64], nh = 0, nv = 0;
         #define LET(j, i) ((j) >= 0 && (i) >= 0 && (j) < h && (i) < W && IX(j, i) && (kind[IX(j, i)] <= 1 || fill[IX(j, i)]))
@@ -561,6 +563,10 @@ static int font_publish(GFont *f) {
     if (f->st_n) {
         float st = medianf(f->st_s, f->st_n);
         if (fabsf(st - f->stroke) > 0.25f) { f->stroke = st; changed = 1; }
+    }
+    if (f->dc_n >= 3) {
+        float dc = medianf(f->dc_s, f->dc_n);
+        if (fabsf(dc - f->dig_cx) > 0.2f) { f->dig_cx = dc; changed = 1; }
     }
     if (f->br_n) {
         float br = medianf(f->br_s, f->br_n);
@@ -709,6 +715,9 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
      * width has thinner stems, one stretched thicker): stems made as thick as the game's (at least
      * the HD font's own), sideways for what the width changed, up and down for the bars */
     float wfac = 1.0f, cx = b[0] + ink_w * 0.5f;
+    /* figures are set in columns: every digit on the font's one centre (a pixel 7 drawn a pixel off
+     * its cell's middle is not moved over with it: "6 76") */
+    if (t == 0 && u < 128 && isdigit((int)u) && f->dig_cx > 0) cx = f->dig_cx;
     if (t == 0 && lay) {
         wfac = f->wfac > 0 ? f->wfac : 1.0f;
         float lw = (box[2] - box[0]) * em * wfac, room = W - 1.5f;   /* (a wide 'W' narrowed to fit its cell) */

@@ -197,6 +197,15 @@ s32 ws_imm(u32 addr, s32 value) {
     if (ht_imm(addr, &value)) return value;          /* the HD UI moves some of the layout itself */
     if (!s_map_wide) return value;
     u32 ovl = rd32(OVL_ID_ADDR);
+    /* strategy map phase banner ("ATTACK PHASE"...; ov1 800C48D0 / 800C48E0): x = t*t/3 + 98 (and + 146),
+     * t (0x800A69AC) from 26 down to 0. The game holds it at t 26 (x 323: just past the 4:3 screen) while
+     * the phase starts; on the wide map that is on screen, so the text peeked in, stopped, then slid.
+     * The slide is stretched by the extra width: it starts just past the wide screen and ends where it did */
+    if (addr == 0x800C48D0u || addr == 0x800C48E0u) {
+        if (ovl != 5 || !g_ws_extra) return value;
+        s32 t = (s32)rd32(0x800A69ACu);
+        return value + t * t / 3 * g_ws_extra / (320 - 98);
+    }
     if (addr >= 0x800B0000u) {                        /* strategy map camera follow box (ov1) */
         if (ovl != 5 || !g_ws_extra) return value;
         /* the box is +-3.22 columns: ~129 px on its nearest (most magnified, ~40 px a column) row, where

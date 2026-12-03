@@ -47,6 +47,11 @@ static GLuint s_wide, s_wide_fbo;
 static int s_wide_e, s_wide_s;      /* E and scale the wide target was made for */
 static int s_wide_stale;            /* 4:3 screens draw to the scaled VRAM only: the wide canvas's centre is
                                      * old until a wide screen starts (then it is refreshed from VRAM once) */
+/* a state without sides (older, or saved on a 4:3 screen): the picture shown before the load is held
+ * until the game has drawn both sides of the buffer shown (a few frames: the first ones after a load
+ * show buffers drawn before the save), instead of showing black or old sides */
+static int s_side_wait;              /* displays left to hold (0 = none) */
+static u8 s_side_seen[2];            /* per buffer: bit 0 left side drawn since the load, bit 1 right */
 static int s_last_wide;             /* the last hw_display_texture returned the wide picture */
 static int s_vram_stale;            /* buffer batches went to the wide canvas only: the scaled VRAM's
                                        display buffers are out of date (refreshed before they are read) */
@@ -446,6 +451,17 @@ static void flush(void) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
     if (to_wide) last_ay0 = s_ay0;
+    if (to_wide && s_side_wait) {        /* which sides of this buffer the batch reaches (see s_side_wait) */
+        /* counted in the buffer's upper half only: a panel at the bottom drawn on to the sides (the battle
+         * map's stone panel) does not mean the picture above it is there */
+        int b = s_ay0 >= 240;
+        float top = (float)(s_ay0 + 120), l = (float)-s_wide_e, r = (float)(WS_BUF_W + s_wide_e);
+        for (int i = 0; i < s_nverts; i++) {
+            if (s_verts[i].y >= top) continue;
+            if (s_verts[i].x <= l) s_side_seen[b] |= 1;
+            if (s_verts[i].x >= r) s_side_seen[b] |= 2;
+        }
+    }
     sync_native();
     bind_target();
     glEnable(GL_SCISSOR_TEST);
@@ -535,11 +551,11 @@ static void copy_native_to_scaled(Rc r) {
  * show buffers the game drew before the save, have their sides too instead of black or an old picture */
 #define SIDES_MAGIC 0x31445357u   /* "WSD1" */
 static u8 *s_sides; static int s_sides_e;   /* loaded, applied at the resync that follows the load */
-static void sides_restore(void) {
-    if (!s_sides || s_sides_e != s_wide_e) return;
+static int sides_restore(void) {
+    if (!s_sides || s_sides_e != s_wide_e) return 0;
     int E = s_wide_e, S = s_scale, w = 2 * E, h = WS_BUF_H;
     GLuint fbo = 0, t = make_rgba_target(w, h, &fbo, 0);
-    if (!t) return;
+    if (!t) return 0;
     glBindTexture(GL_TEXTURE_2D, t);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, s_sides);
@@ -550,6 +566,7 @@ static void sides_restore(void) {
     glBlitFramebuffer(E, 0, w, h, (WS_BUF_W + E) * S, 0, (WS_BUF_W + 2 * E) * S, h * S, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo); glDeleteTextures(1, &t);
+    return 1;
 }
 static void flush(void);
 static inline int ready(void);
@@ -610,7 +627,8 @@ static void resync(void) {
         glScissor((WS_BUF_W + E) * S, 0, E * S, WS_BUF_H * S); glClear(GL_COLOR_BUFFER_BIT);
         glDisable(GL_SCISSOR_TEST);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        sides_restore();
+        s_side_wait = sides_restore() ? 0 : 6;
+        s_side_seen[0] = s_side_seen[1] = 0;
     }
     free(s_sides); s_sides = NULL;
     ht_on_reset();
@@ -1162,12 +1180,22 @@ int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
     if (!ready()) return 0;
     flush();
     s_ll.on = 0;
+    int was_wide = s_last_wide;
     s_last_wide = 0;
     extern int g_ws_screen;   /* widescreen.c: this screen draws past its 320 pixels */
     if (!show_vram && g_ws_screen && wide_on() && g_gpu.disp_x == 0 && g_gpu.disp_w == WS_BUF_W && g_gpu.disp_h == 240 &&
         (g_gpu.disp_y == 0 || g_gpu.disp_y == 240) && g_gpu.disp_enabled) {
         wide_refresh();
         int S = s_scale, E = s_wide_e, tw = (WS_BUF_W + 2 * E) * S, th = 240 * S;
+        if (s_side_wait) {                /* after loading a state without sides: hold the last picture */
+            if (s_side_seen[g_gpu.disp_y / 240] == 3) s_side_wait = 0;
+            else if (was_wide && s_disp && tw == s_disp_w && th == s_disp_h) {
+                s_side_wait--;
+                *tex = s_disp; *w = tw; *h = th;
+                s_last_wide = 1;
+                return 1;
+            } else s_side_wait = 0;
+        }
         if (tw != s_disp_w || th != s_disp_h) {
             if (s_disp_fbo) glDeleteFramebuffers(1, &s_disp_fbo);
             if (s_disp) glDeleteTextures(1, &s_disp);

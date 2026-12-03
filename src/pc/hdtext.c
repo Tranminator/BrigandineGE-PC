@@ -1477,9 +1477,9 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
 int ht_imm(u32 addr, s32 *value) {
     if (!s_on) return 0;
     /* battle panel: the 3 dots under the level plate start at x 110, left of the plate (ink 113..143):
-     * 3 px right (5 would centre them exactly; the user found that too far). ORDER's (1 px off) stay */
+     * 4 px right (the user's choice: 5 centres them exactly, 3 was too little). ORDER's (1 px off) stay */
     u32 ovl = rd32(0x800B6838u);
-    if (addr == 0x800BA3FCu && ovl == 6) { *value += 3; return 1; }
+    if (addr == 0x800BA3FCu && ovl == 6) { *value += 4; return 1; }
     /* battle lists of a name and a figure (magic...): the first row at the window's top + 9; 1 px lower
      * (the user's eye: the HD line sat high in its bar) */
     if (ovl == 6 && (addr == 0x800C6340u || addr == 0x800C7A98u)) { *value += 1; return 1; }

@@ -46,7 +46,7 @@ imm:ov1:0x800B8994   # right bound 0x4D40
 0x8001DC78
 0x8001DF8C
 0x80020A74       # Shift-JIS code -> glyph index (the code builders above get its result)
-imm:ov2:0x800BA3FC   # battle panel: the dots under the level plate, x 110 (hdtext.c ht_imm moves them 3 px right)
+imm:ov2:0x800BA3FC   # battle panel: the dots under the level plate, x 110 (hdtext.c ht_imm moves them 4 px right)
 imm:ov2:0x800C6340   # battle lists of a name and a figure: the first row's y (window top + 9), hdtext.c ht_imm
 imm:ov2:0x800C7A98   # (magic list)
 imm:ov2:0x800C63E8   # battle lists of a name and a figure: the figure's y (name y + 4); hdtext.c ht_imm puts it on the HD name's baseline

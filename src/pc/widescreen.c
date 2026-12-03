@@ -51,12 +51,17 @@ void hook_f_main_80027810(Ctx *c) { (void)c; if (rd32(OVL_ID_ADDR) == 6) s_tiles
 #define RAM_TILE_CLIP_X1 0x800A68D8u
 #define BATTLE_PANEL_Y   194          /* first line of the unit / terrain panel (below its top rule) */
 static int s_clip_wide;
+/* k is a width this file writes: 0 (the game's own value) or one of the extras */
+static int known_extra(int k) { return k == 0 || k == k_extra[1] || k == k_extra[2]; }
 static void set_tile_clip(int e) {
+    /* read from RAM every frame, not only when E changes: a loaded state brings its own values (the
+     * original 0 / 319 when it was saved before the map went wide, or a width from another setting),
+     * and so does the battle start (main func 80026EAC). Trusting the last value written had the map
+     * drawn only within 0..319 after a load while the wide sides kept old pictures */
+    s32 x0 = (s32)rd32(RAM_TILE_CLIP_X0), x1 = (s32)rd32(RAM_TILE_CLIP_X1);
+    if (x0 > 0 || x1 != 319 - x0 || !known_extra(-x0)) { s_clip_wide = 0; return; }   /* not ours: leave them */
+    s_clip_wide = -x0;
     if (e == s_clip_wide) return;
-    if ((s32)rd32(RAM_TILE_CLIP_X0) != -s_clip_wide || (s32)rd32(RAM_TILE_CLIP_X1) != 319 + s_clip_wide) {
-        s_clip_wide = 0;                              /* the game set other values: leave them */
-        return;
-    }
     wr32(RAM_TILE_CLIP_X0, (u32)-e);
     wr32(RAM_TILE_CLIP_X1, (u32)(319 + e));
     s_clip_wide = e;
@@ -64,11 +69,13 @@ static void set_tile_clip(int e) {
 
 static void set_view_rect(int e) {
     /* the battle overlay writes the original rectangle (-160, 320) again (battle start, and again in
-     * its loop): checked against RAM every frame, not only when E changes, or the tilted view's far
-     * corners kept the 4:3 tile range and were left black */
-    s16 w = (s16)rd16(RAM_VIEW_RECT + 4);
-    if (w == 320) s_view_wide = 0;                    /* the game's own values (again) */
-    else if (w != 320 + 2 * s_view_wide) { s_view_wide = 0; return; }   /* not the rectangle we know */
+     * its loop), and a loaded state brings the one it was saved with: checked against RAM every frame,
+     * not only when E changes, or the tilted view's far corners kept the 4:3 tile range and were left
+     * black */
+    s16 x = (s16)rd16(RAM_VIEW_RECT + 0), w = (s16)rd16(RAM_VIEW_RECT + 4);
+    int k = (w - 320) / 2;
+    if (w != 320 && (w != 320 + 2 * k || x != -160 - k || !known_extra(k))) { s_view_wide = 0; return; }   /* not ours */
+    s_view_wide = k;
     if (e == s_view_wide) return;
     wr16(RAM_VIEW_RECT + 0, (u16)(s16)(-160 - e));
     wr16(RAM_VIEW_RECT + 4, (u16)(320 + 2 * e));

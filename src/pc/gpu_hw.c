@@ -20,6 +20,7 @@
 #include "gpu.h"
 #include "hdtext.h"
 #include "gl_funcs.h"
+#include "state.h"
 #include <SDL.h>
 #include <stdlib.h>
 #include <string.h>
@@ -528,12 +529,90 @@ static void copy_native_to_scaled(Rc r) {
     wide_from_vram(r);
 }
 
+/* ---- the wide sides in save states. VRAM (in the state) holds only the 320 pixels of each buffer;
+ * the sides exist only in the wide canvas. A state saved on a wide screen carries them at native size
+ * (2E x 480: the canvas's sides, one sample per native pixel), so the first frames after a load, which
+ * show buffers the game drew before the save, have their sides too instead of black or an old picture */
+#define SIDES_MAGIC 0x31445357u   /* "WSD1" */
+static u8 *s_sides; static int s_sides_e;   /* loaded, applied at the resync that follows the load */
+static void sides_restore(void) {
+    if (!s_sides || s_sides_e != s_wide_e) return;
+    int E = s_wide_e, S = s_scale, w = 2 * E, h = WS_BUF_H;
+    GLuint fbo = 0, t = make_rgba_target(w, h, &fbo, 0);
+    if (!t) return;
+    glBindTexture(GL_TEXTURE_2D, t);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, s_sides);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_wide_fbo);
+    glBlitFramebuffer(0, 0, E, h, 0, 0, E * S, h * S, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBlitFramebuffer(E, 0, w, h, (WS_BUF_W + E) * S, 0, (WS_BUF_W + 2 * E) * S, h * S, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo); glDeleteTextures(1, &t);
+}
+static void flush(void);
+static inline int ready(void);
+void hw_wide_state(StateIO *s) {
+    if (s->err) return;
+    if (!s->load) {
+        u32 magic = SIDES_MAGIC, e = 0, h = WS_BUF_H;
+        u8 *px = NULL;
+        if (ready() && wide_on() && s_last_wide) {
+            flush();
+            int E = s_wide_e, S = s_scale, w = 2 * E;
+            GLuint fbo = 0, t = make_rgba_target(w, (int)h, &fbo, 0);
+            px = t ? (u8 *)malloc((size_t)w * h * 4) : NULL;
+            if (px) {
+                glDisable(GL_SCISSOR_TEST);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, s_wide_fbo);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+                glBlitFramebuffer(0, 0, E * S, (int)h * S, 0, 0, E, (int)h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                glBlitFramebuffer((WS_BUF_W + E) * S, 0, (WS_BUF_W + 2 * E) * S, (int)h * S, E, 0, w, (int)h,
+                                  GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+                glPixelStorei(GL_PACK_ALIGNMENT, 4);
+                glReadPixels(0, 0, w, (int)h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                e = (u32)E;
+            }
+            if (t) { glDeleteFramebuffers(1, &fbo); glDeleteTextures(1, &t); }
+        }
+        ST(s, magic); ST(s, e); ST(s, h);
+        if (e) st_io(s, px, (size_t)2 * e * h * 4);
+        free(px);
+        return;
+    }
+    u32 magic = 0, e = 0, h = 0;   /* optional: older states end before it */
+    free(s_sides); s_sides = NULL;
+    if (fread(&magic, 4, 1, s->f) != 1 || magic != SIDES_MAGIC || fread(&e, 4, 1, s->f) != 1 ||
+        fread(&h, 4, 1, s->f) != 1 || h != WS_BUF_H || e == 0 || e > 128) return;
+    size_t n = (size_t)2 * e * h * 4;
+    s_sides = (u8 *)malloc(n);
+    if (s_sides && fread(s_sides, 1, n, s->f) != n) { free(s_sides); s_sides = NULL; }
+    s_sides_e = (int)e;
+}
+
 static void resync(void) {
     s_need_resync = 0;
     s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0;
     s_dirty.n = 0;
     list_add(&s_dirty, rc_make(0, 0, VRAM_W, VRAM_H));
     copy_native_to_scaled(rc_make(0, 0, VRAM_W, VRAM_H));
+    /* the whole VRAM was replaced (a state loaded, a reset): what the wide sides hold belongs to the
+     * pictures before it. Cleared, or they showed the old picture until the game drew there again */
+    if (wide_on()) {
+        int E = s_wide_e, S = s_scale;
+        glBindFramebuffer(GL_FRAMEBUFFER, s_wide_fbo);
+        glEnable(GL_SCISSOR_TEST);
+        glClearColor(0, 0, 0, 0);
+        glScissor(0, 0, E * S, WS_BUF_H * S); glClear(GL_COLOR_BUFFER_BIT);
+        glScissor((WS_BUF_W + E) * S, 0, E * S, WS_BUF_H * S); glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        sides_restore();
+    }
+    free(s_sides); s_sides = NULL;
     ht_on_reset();
 }
 

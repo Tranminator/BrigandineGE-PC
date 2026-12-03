@@ -34,6 +34,7 @@
 #define OVL_ID_ADDR 0x800B6838u   /* overlay id word: 5 = strategy (OVER1), 6 = battle (OVER2) */
 
 void ui_toast(const char *msg);                       /* ui.cpp */
+void ws_state_loaded(unsigned ovl_before);            /* widescreen.c */
 void platform_thumbnail(u8 *rgb, int w, int h);       /* platform.c */
 extern u32 g_exe_crc;                                 /* main.c */
 
@@ -110,7 +111,8 @@ static void all_modules(StateIO *s, Ctx *c) {
     spu_state(s);
     memcard_state(s);
     kanji_state(s);
-    hd_state(s);    /* last: optional, older states end before it */
+    hd_state(s);    /* optional from here: older states end before it */
+    hw_wide_state(s);
 }
 
 static void fill_header(StateHeader *h) {
@@ -177,11 +179,13 @@ static void do_load(Ctx *c, int slot) {
         fclose(f); snprintf(msg, sizeof msg, "%s belongs to a different game disc / patch", name); ui_toast(msg); return;
     }
     StateIO s = { f, 1, 0 };
+    u32 ovl_before = rd32(OVL_ID_ADDR);
     audio_lock();
     all_modules(&s, c);
     audio_unlock();
     fclose(f);
     if (s.err) rt_fatal("save state %s is truncated", path);   /* state already partly applied */
+    ws_state_loaded(ovl_before);
     audio_flush_xa();
     disc_sync_from_ram();               /* the state may come from the other disc */
     platform_set_movie_frame(NULL, 0, 0);

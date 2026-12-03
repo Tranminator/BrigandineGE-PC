@@ -121,6 +121,18 @@ void ws_frame(void) {
     s_terr_polys = 0;
 }
 
+/* state.c: a state was just loaded, and the game resumes right after the VSync call it was saved
+ * at, building its next frame before ws_frame runs again. The state's RAM holds the column clip and
+ * view rectangle it was saved with (the original ones when saved before the map went wide, or in 4:3):
+ * when the same map is on screen, the wide values go in now, or the first frame after the load was
+ * drawn 4:3 and the wide sides lagged behind the middle */
+void ws_state_loaded(unsigned ovl_before) {
+    u32 ovl = rd32(OVL_ID_ADDR);
+    if (!s_map_wide || ovl != ovl_before) return;
+    set_view_rect(g_ws_extra);
+    if (ovl == 6) set_tile_clip(g_ws_extra);
+}
+
 /* gpu.c: the rune stone menu background (two raw sprites, 256x240 at x 0 and 64x240 at x 256) was drawn */
 void ws_rune_bg(void) { s_rune_seen = s_vb; }
 

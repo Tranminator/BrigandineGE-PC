@@ -1098,8 +1098,14 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
         before_sw_write(prim_bounds(c, 2));
         return;
     }
-    /* (a blank sprite between held glyphs, a space, draws nothing: the line goes on) */
-    if (!(s_nlay && textured && !text && ht_blank(tp, lu0, lv0, lu1, lv1))) lay_emit();
+    /* (a blank sprite between held glyphs, a space, draws nothing: the line goes on). The held line is
+     * drawn first; it leaves s_cur_hd cleared, so this sprite's HD image is kept across it (else a label
+     * right after held text, the deploy list's third "LV." plate under its confirm box, drew nothing) */
+    if (!(s_nlay && textured && !text && ht_blank(tp, lu0, lv0, lu1, lv1))) {
+        u32 keep[4]; memcpy(keep, s_cur_hd, sizeof keep);
+        lay_emit();
+        memcpy(s_cur_hd, keep, sizeof keep);
+    }
     begin_prim(semi ? g_gpu.semi_mode : -1, text);
     u32 flags = (textured ? 1u : 0) | (raw ? 2u : 0) | (semi ? 4u : 0) | (g_gpu.mask_set ? 8u : 0);
     if (!textured && x <= 0 && x + w >= 320) flags |= 16u;   /* screen-wide: widened on the wide canvas */

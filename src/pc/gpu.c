@@ -11,6 +11,7 @@ GpuState g_gpu;
 int g_gpu_skip_draw;
 int g_gpu_dump;
 extern int g_ws_mask_y;
+int ws_battle_extra(void);   /* widescreen.c */
 void ws_rune_bg(void);   /* widescreen.c */
 void ws_bg_screen(void); /* widescreen.c: a full-screen background was drawn */
 /* cut a line to x 0..319 (colours follow); 0: nothing left */
@@ -363,6 +364,16 @@ void gpu_gp0_packet(const u32 *w, int n) {
             HwV hv[4];
             for (int i = 0; i < nv; i++) { hv[i].x = v[i].x; hv[i].y = v[i].y; hv[i].r = v[i].r; hv[i].g = v[i].g;
                                            hv[i].b = v[i].b; hv[i].u = v[i].u; hv[i].v = v[i].v; }
+            /* the tilted battle map's sky fill right of the map edge (main func ~80028074): the game orders
+             * its gouraud quad top-left, top-right, bottom-right, bottom-left, so its two triangles leave a
+             * wedge between the map edge and the diagonal undrawn (a few pixels at 4:3). With its right
+             * side moved out to 320 + E on the wide map the wedge grows wide and shows old pictures (black
+             * under the deploy panel): there the bottom corners are taken in the order the triangles need */
+            int we = quad && gour && !tex ? ws_battle_extra() : 0;
+            if (we > 0 && hv[1].x - g_gpu.ofs_x == 320 + we && hv[2].x == hv[1].x && hv[0].y == hv[1].y &&
+                hv[2].y == hv[3].y && hv[2].y > hv[0].y && hv[3].x < hv[2].x && hv[0].x < hv[1].x) {
+                HwV t = hv[2]; hv[2] = hv[3]; hv[3] = t;
+            }
             hw_poly(hv, nv, gour, tex, raw, semi, tp, clut);
             /* an opaque, untextured quad over the whole screen (DOMAIN's gradient): the screen's background;
              * the renderer stretches it to the wide sides (semi-transparent ones are fades, left alone) */

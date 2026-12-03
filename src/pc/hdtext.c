@@ -736,25 +736,68 @@ static u8 *morph(u8 *cov, int PW, int PH, int rx, int ry) {
 }
 /* the cell's colours around the smooth letters in cov (PW x PH, K x the cell): fill (row by row for a
  * gradient), lit / dark edges, drop shadow, outline; 0 elsewhere (or keep = what out had) */
+/* the outline ring's test, "a glyph pixel at (X+dx, Y+dy) for dx, dy in -K, -K+2 .. K within K of it",
+ * from counts: per row, the glyph pixels at every other column summed (P[x + 2] = P[x] + glyph(x)), so a
+ * row's span of every other column is one subtraction (a label redrawn at 8x tested 81 pixels for each
+ * pixel round its letters: a frame's time, the phase banner's "Attack" stalled the picture a beat) */
+typedef struct { int *P, PW, PH, K, hw[40]; } Ring;
+static int ring_init(Ring *g, const u8 *cov, int PW, int PH, int K) {
+    if (K > 39) return 0;
+    g->P = (int *)malloc(sizeof(int) * (size_t)(PW + 2) * PH);
+    if (!g->P) return 0;
+    g->PW = PW; g->PH = PH; g->K = K;
+    for (int Y = 0; Y < PH; Y++) {
+        int *P = g->P + (size_t)Y * (PW + 2);
+        P[0] = P[1] = 0;
+        for (int x = 0; x < PW; x++) P[x + 2] = P[x] + (cov[(size_t)Y * PW + x] >= 128);
+    }
+    for (int i = 0; i <= K; i++) {   /* dy = -K + 2i: the widest dx of the same parity as K within the circle */
+        int dy = -K + 2 * i, w = -1;
+        for (int dx = -K; dx <= K; dx += 2) if (dx * dx + dy * dy <= K * K) { w = dx < 0 ? -dx : dx; break; }
+        g->hw[i] = w;
+    }
+    return 1;
+}
+static int ring_hit(const Ring *g, int X, int Y) {
+    for (int i = 0; i <= g->K; i++) {
+        int yy = Y - g->K + 2 * i, w = g->hw[i];
+        if (yy < 0 || yy >= g->PH || w < 0) continue;
+        int a = X - w, b = X + w;                       /* every other column from a to b */
+        if (a < 0) a += (1 - a) / 2 * 2;
+        if (b >= g->PW) b -= (b - g->PW + 2) / 2 * 2;
+        if (a > b) continue;
+        const int *P = g->P + (size_t)yy * (g->PW + 2);
+        if (P[b + 2] - P[a] > 0) return 1;
+    }
+    return 0;
+}
 static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 *out, int ostride, int keep) {
     #define G(X, Y) (((X) >= 0 && (Y) >= 0 && (X) < PW && (Y) < PH) && cov[(Y) * PW + (X)] >= 128)
+    /* the colours of each kind, in index order (the first that applies wins, as it always has) */
+    int kc[5][16], kn[5] = {0};
+    for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] >= 1 && r->kind[c] <= 4) kc[r->kind[c]][kn[r->kind[c]]++] = c;
+    Ring ring; int ring_ok = kn[3] ? ring_init(&ring, cov, PW, PH, K) : 0;
     for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
         int v = 0;
         if (G(X, Y)) {
             v = r->nfill > 1 ? r->rowc[(Y / K) < 16 ? Y / K : 15] : r->interior;
             /* lit / dark sides: half a native pixel (the smooth strokes are thinner than the cell's 2-pixel ones) */
-            for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 1 && !G(X - r->kdx[c] * K / 2, Y - r->kdy[c] * K / 2)) { v = c; break; }
+            for (int i = 0; i < kn[1]; i++) { int c = kc[1][i]; if (!G(X - r->kdx[c] * K / 2, Y - r->kdy[c] * K / 2)) { v = c; break; } }
         } else {
-            for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] == 2 && G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; }
-            for (int c = 1; c < 16 && !v; c++) if (r->cnt[c] && r->kind[c] == 4 &&
-                (G(X - r->kdx[c] * K, Y) || G(X, Y - r->kdy[c] * K) || G(X - r->kdx[c] * K, Y - r->kdy[c] * K))) { v = c; break; }
-            for (int c = 1; c < 16 && !v; c++) if (r->cnt[c] && r->kind[c] == 3) {   /* within one native pixel of the glyph */
-                for (int dy = -K; dy <= K && !v; dy += 2) for (int dx = -K; dx <= K && !v; dx += 2)
-                    if (dx * dx + dy * dy <= K * K && G(X + dx, Y + dy)) v = c;
+            for (int i = 0; i < kn[2]; i++) { int c = kc[2][i]; if (G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; } }
+            for (int i = 0; i < kn[4] && !v; i++) { int c = kc[4][i];
+                if (G(X - r->kdx[c] * K, Y) || G(X, Y - r->kdy[c] * K) || G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; } }
+            if (!v && kn[3]) {   /* within one native pixel of the glyph (every ring colour asks the same) */
+                int hit = 0;
+                if (ring_ok) hit = ring_hit(&ring, X, Y);
+                else for (int dy = -K; dy <= K && !hit; dy += 2) for (int dx = -K; dx <= K && !hit; dx += 2)
+                    if (dx * dx + dy * dy <= K * K && G(X + dx, Y + dy)) hit = 1;
+                if (hit) v = kc[3][0];
             }
         }
         if (v || !keep) out[(size_t)Y * ostride + X] = (u8)v;
     }
+    if (ring_ok) free(ring.P);
     #undef G
 }
 

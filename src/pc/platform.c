@@ -119,6 +119,7 @@ int platform_init(const char *title) {
 
 int platform_quit_requested(void) { return g_quit; }
 
+static int g_shot_frame;   /* the frame number BRIG_SHOT_* counts (debug logs) */
 static inline u32 c15(u16 p) {
     u32 r = (p & 31) << 3, g = ((p >> 5) & 31) << 3, b = ((p >> 10) & 31) << 3;
     return 0xFF000000u | (r << 16) | (g << 8) | b;
@@ -211,6 +212,7 @@ static void present(int skipped) {
     ui_frame();
     /* debug: BRIG_SHOT_DIR=<dir> BRIG_SHOT_EVERY=<frames> dumps BMP snapshots of the final window image */
     static int frame_no;
+    g_shot_frame = frame_no + 1;
     const char *dir = getenv("BRIG_SHOT_DIR"), *ev = getenv("BRIG_SHOT_EVERY");
     const char *sf_ = getenv("BRIG_SHOT_FROM"), *st_ = getenv("BRIG_SHOT_TO");
     ++frame_no;
@@ -431,7 +433,11 @@ void platform_vblank(void) {
     /* stats: game-thread busy time (since last present returned) and frame rate */
     static Uint64 last_wake, stat_t0; static double busy_sum, busy_max; static int nfr, nskip;
     Uint64 t = SDL_GetPerformanceCounter();
-    if (last_wake) { double b = (double)(t - last_wake) * 1000.0 / freq; busy_sum += b; if (b > busy_max) busy_max = b; nfr++; }
+    if (last_wake) { double b = (double)(t - last_wake) * 1000.0 / freq; busy_sum += b; if (b > busy_max) busy_max = b; nfr++;
+        static int hitch = -1;   /* debug: BRIG_HITCH_MS=<n> logs each frame whose game-thread work took over n ms (or the whole frame over 2n) */
+        if (hitch < 0) { const char *e = getenv("BRIG_HITCH_MS"); hitch = e ? atoi(e) : 0; }
+        static Uint64 last_t; double iv = last_t ? (double)(t - last_t) * 1000.0 / freq : 0; last_t = t;   /* and the whole frame (present included) */
+        if (hitch && (b > hitch || iv > 2 * hitch)) rt_log("[hitch] frame %d: work %.1f ms, frame %.1f ms", g_shot_frame, b, iv); }
     nskip += g_skip_this_frame;
     if (!stat_t0) stat_t0 = t;
     if (t - stat_t0 >= freq) {

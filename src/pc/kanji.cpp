@@ -334,9 +334,9 @@ extern "C" void kanji_hd_set_slant(float slant, float ref) { s_slant = slant; s_
 // (0..255) at `em` cell pixels per em, its baseline on row `base` and its ink centred on column
 // `cx` (cell pixels), widened by wfac (the game's letters are wider than the HD font's). Wider than `max_w`: narrowed (down to 80 %), never made smaller, so all the
 // letters of a font keep one size. 1 = drawn.
-extern "C" int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w,
-                             int light, unsigned char *out) {
-    memset(out, 0, (size_t)W * K * H * K);
+static int hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w,
+                   int light, unsigned char *out, bool keep) {
+    if (!keep) memset(out, 0, (size_t)W * K * H * K);
     int gi, font, bx0, by0, bx1, by1;
     stbtt_fontinfo *fi = hd_pick(&u, &gi, &font, light);
     if (!fi || !stbtt_GetGlyphBox(fi, gi, &bx0, &by0, &bx1, &by1) || bx1 <= bx0 || by1 <= by0) return 0;
@@ -368,11 +368,22 @@ extern "C" int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float ba
         for (int x = 0; x < w; x++) {
             int rx = ox + x;
             if (rx < 0 || rx >= W * K) continue;
-            out[ry * W * K + rx] = bmp[y * w + x];
+            if (!keep || bmp[y * w + x] > out[ry * W * K + rx]) out[ry * W * K + rx] = bmp[y * w + x];
         }
     }
     free(bmp);
     return 1;
+}
+// out cleared first, the letter drawn in it
+extern "C" int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w,
+                             int light, unsigned char *out) {
+    return hd_draw(u, K, W, H, cx, base, em, wfac, max_w, light, out, false);
+}
+// the letter added to what out holds (the higher coverage kept): a word drawn letter by letter without
+// clearing and merging a whole canvas per letter
+extern "C" int kanji_hd_draw_max(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w,
+                                 int light, unsigned char *out) {
+    return hd_draw(u, K, W, H, cx, base, em, wfac, max_w, light, out, true);
 }
 
 // save state: the code->slot table (addresses handed to the game must stay valid)

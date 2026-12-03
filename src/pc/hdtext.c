@@ -17,6 +17,7 @@ unsigned kanji_sjis_unicode(unsigned sjis);
 int kanji_hd_box(unsigned u, float box[4]);
 void kanji_hd_vext(float *asc, float *desc, int caps);
 int kanji_hd_draw(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w, int light, unsigned char *out);
+int kanji_hd_draw_max(unsigned u, int K, int W, int H, float cx, float base, float em, float wfac, float max_w, int light, unsigned char *out);
 void kanji_hd_set_slant(float slant, float ref);
 float kanji_hd_adv(unsigned u);
 int kanji_hd_set_family(int f);
@@ -978,7 +979,7 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     float stroke = f->stroke, slant = f->slant;
     if (G && G->sy > 0) { sy = G->sy; base = G->base; stroke = G->stroke; slant = G->slant; }
     int PW = W * K, PH = h * K, light = !plain && stroke > 0 && stroke < 1.5f, drawn = 0;
-    u8 *cov = (u8 *)calloc((size_t)PW * PH, 1), *g = (u8 *)malloc((size_t)PW * PH);
+    u8 *cov = (u8 *)calloc((size_t)PW * PH, 1);
     for (int p = 0; p < np; p++) {
         Run r;
         if (!run_measure(part[p], plen[p], &r)) continue;
@@ -994,14 +995,11 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
             if (!r.has[k]) continue;
             float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx;
             kanji_hd_set_slant(slant, base - 0.36f * sy);
-            int dr = kanji_hd_draw((unsigned char)part[p][k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, g);
+            int dr = kanji_hd_draw_max((unsigned char)part[p][k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, cov);
             kanji_hd_set_slant(0, 0);
-            if (!dr) continue;
-            for (int i = 0; i < PW * PH; i++) if (g[i] > cov[i]) cov[i] = g[i];
-            drawn = 1;
+            if (dr) drawn = 1;
         }
     }
-    free(g);
     if (!drawn) { free(cov); return 0; }
     if (stroke > 0 && !plain) {
         int rad = (int)floorf((stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f);
@@ -1032,7 +1030,15 @@ static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx
 /* plaque: on a patterned plate (no one border colour): every colour common on its border is background.
  * row, rowy: the label goes with figures from FONT_ROWS[row - 1] the game draws beside it, their cell's
  * top at rowy in the label: set in their font, one line ("LV." and the level, not two sizes and weights) */
-static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx; } LABELS[] = {
+/* the pictures labels are drawn in: a whole upload (the STAY.BIN UI sheet), or a part of a bigger one
+ * at its place in VRAM (part: the strategy map's texture page carries the phase banners' words below
+ * map tiles that change with the map, so only the words' rows are hashed) */
+static const struct { u64 img; int vx, vy, w, h, part; } LIMGS[] = {
+    { UI_IMG, 896, 0, 128, 256, 0 },
+    { 0x2eccb9ce4a32648bull, 512, 217, 64, 19, 1 },   /* "ORGANIZE PHASE" "ATTACK PHASE": italic, 19 px, right+down shadow */
+};
+#define NLIMG ((int)(sizeof LIMGS / sizeof LIMGS[0]))
+static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, im; } LABELS[] = {
     { "LEADER|STOCK|PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 32, 8 },
     { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
@@ -1044,6 +1050,7 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx; }
     { "EXPERT!", 416, 208, 35, 8 }, { "SKILL", 454, 208, 26, 8 }, { "Decide", 480, 208, 28, 8 },
     { "LV.", 304, 40, 32, 8, 1, 2, 1, 2 },   /* the level plate: its figures (5x6) are drawn 1 row below its top; the HD
                                               * "LV." 2 px right, nearer its figures (the user's eye: it looked off to the left) */
+    { "ORGANIZE PHASE", 0, 0, 127, 19, 0, 0, 0, 0, 1 }, { "ATTACK PHASE", 127, 0, 126, 19, 0, 0, 0, 0, 1 },   /* the phase banners */
 };
 #define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
 #define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
@@ -1162,6 +1169,66 @@ static void label_split(const Ent *e, u8 *txt, u8 *base) {
     }
     free(done);
 }
+/* the lean of a mask's ink: the shear that makes its strokes most upright (the columns' ink counts,
+ * in quarter pixels, sharpest after shearing the rows back by it), from -0.2 to 0.8 columns per row */
+static float ink_lean(const u8 *m, int W, int h, int x0, int y0, int x1, int y1) {
+    float yc = (y0 + y1) * 0.5f, best = 0; double top = -1;
+    int nb = (x1 - x0 + 3) * 4 + (int)((y1 - y0 + 1) * 4 * 1.0f) + 16;
+    double *col = (double *)malloc(sizeof(double) * (size_t)nb);
+    for (int t = -20; t <= 80; t++) {
+        float sh = t * 0.01f;
+        memset(col, 0, sizeof(double) * (size_t)nb);
+        for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) if (m[j * W + i]) {
+            float x = (i - x0) - sh * (yc - j) + (y1 - y0 + 1) * 0.5f + 2;
+            int c = (int)floorf(x * 4);
+            for (int q = 0; q < 4; q++) if (c + q >= 0 && c + q < nb) col[c + q] += 1;
+        }
+        double sc = 0;
+        for (int c = 0; c < nb; c++) sc += col[c] * col[c];
+        if (sc > top + 1e-9) { top = sc; best = sh; }
+    }
+    free(col);
+    return best;
+}
+/* a label's slant: its letters' lean less the same words' lean in the upright HD font (a word leans
+ * by its letters' shapes too: 'A' 'P' 'S'...). The phase banners' words are italic. */
+static float label_slant(const Ent *e, const u8 *txt) {
+    int W = e->sw, h = e->sh;
+    Rules R;
+    int save = s_ixs; s_ixs = W;
+    int ok = cell_rules(e->f, txt, W, h, &R);
+    s_ixs = save;
+    if (!ok || R.b[3] - R.b[1] < 8) return 0;   /* (too short to tell) */
+    u8 *m = (u8 *)calloc((size_t)W * h, 1);
+    for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) m[j * W + i] = txt[j * W + i] && R.kind[txt[j * W + i]] <= 1;
+    float game = ink_lean(m, W, h, R.b[0], R.b[1], R.b[2], R.b[3]);
+    free(m);
+    char one[64]; int n = 0;
+    for (const char *c = LABELS[e->def].text; *c && n < 63; c++) if (*c != '|') one[n++] = *c;
+    one[n] = 0;
+    enum { EM = 48, HH = 96 };
+    float adv = 0;
+    for (int k = 0; k < n; k++) adv += kanji_hd_adv((unsigned char)one[k]) * EM;
+    int HW = (int)adv + EM * 2;
+    u8 *cov = (u8 *)calloc((size_t)HW * HH, 1), *g = (u8 *)malloc((size_t)HW * HH);
+    float pen = EM * 0.5f;
+    for (int k = 0; k < n; k++) {
+        unsigned u = (unsigned char)one[k]; float box[4];
+        if (u > ' ' && kanji_hd_box(u, box) && kanji_hd_draw(u, 1, HW, HH, pen + (box[0] + box[2]) * 0.5f * EM, HH * 0.7f, EM, 1.0f, 1e9f, 1, g))
+            for (int i = 0; i < HW * HH; i++) if (g[i] >= 128) cov[i] = 1;
+        pen += kanji_hd_adv(u) * EM;
+    }
+    free(g);
+    int x0 = HW, y0 = HH, x1 = -1, y1 = -1;
+    for (int j = 0; j < HH; j++) for (int i = 0; i < HW; i++) if (cov[j * HW + i]) {
+        if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j;
+    }
+    float hd = x1 > x0 ? ink_lean(cov, HW, HH, x0, y0, x1, y1) : 0;
+    free(cov);
+    float sl = game - hd;
+    if (TRACE) rt_log("[ht] label \"%s\": lean %.2f, upright HD %.2f", LABELS[e->def].text, game, hd);
+    return sl > 0.12f ? sl : 0;   /* (as a font's: clearly over a pixel in the letters' height) */
+}
 static void label_learn(Ent *e) {
     int W = e->sw, h = e->sh;
     u8 *txt = (u8 *)malloc((size_t)W * h), *base = (u8 *)malloc((size_t)W * h);
@@ -1170,6 +1237,7 @@ static void label_learn(Ent *e) {
     font_learn_colours(e->f, txt, W, h);
     font_learn_metrics(e->f, txt, W, h, 'H');   /* (for the stroke width) */
     s_ixs = save;
+    e->f->slant = label_slant(e, txt);
     font_publish(e->f);
     free(txt); free(base);
 }
@@ -1191,7 +1259,7 @@ static void label_debug(const Ent *e, const u8 *px, int K) {   /* BRIG_HD_LABELD
  * game's pixel labels are (each fitted to its own ink, "Agl." with its descender came out smaller than
  * "Str.", a label with a heavier pixel or two bolder) */
 static void label_group(const Ent *e, LGroup *G) {
-    float bs[64], tp[64], iw[64], rw[64], ws[64], st[64]; int nb = 0, nt = 0, nw = 0, ns = 0, desc_any = 0;
+    float bs[64], tp[64], iw[64], rw[64], ws[64], st[64], sl[64]; int nb = 0, nt = 0, nw = 0, ns = 0, nsl = 0, desc_any = 0;
     memset(G, 0, sizeof *G);
     for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
         if (q->kind != 3 || LABELS[q->def].y != LABELS[e->def].y || LABELS[q->def].h != LABELS[e->def].h ||
@@ -1215,6 +1283,7 @@ static void label_group(const Ent *e, LGroup *G) {
         else desc_any = 1;
         if (!strchr(LABELS[q->def].text, '|')) { iw[nw] = (float)(R.b[2] - R.b[0] + 1); rw[nw++] = r.x1 - r.x0; }
         if (q->f->stroke > 0) st[ns++] = q->f->stroke;
+        sl[nsl++] = q->f->slant;
     }
     if (nt < 3 || !nb || !nw) return;
     float cap, nd;
@@ -1230,7 +1299,7 @@ static void label_group(const Ent *e, LGroup *G) {
         if (G->sy > mx) { G->sy = mx; G->base = top + cap * mx; }
     }
     G->stroke = ns ? medianf(st, ns) : 0;
-    G->slant = 0;   /* (a label's lean can't be told from its whole word: the game's labels stand upright) */
+    G->slant = nsl ? medianf(sl, nsl) : 0;   /* (label_slant: the UI sheet's labels stand upright) */
     for (int k = 0; k < nw; k++) ws[k] = (iw[k] - G->slant * (G->base - top)) / rw[k];   /* (upright width: less the lean over the letters' height) */
     G->w = medianf(ws, nw) / G->sy;
 }
@@ -1400,6 +1469,21 @@ static void glyph_add(u64 img, unsigned u, int x, int y, int w, int h) {
     font_publish(e->f);
     if (TRACE) rt_log("[ht] glyph U+%04X cell %dx%d em %.2f base %.2f width %.2f stroke %.2f bar %.2f", u, W, h, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar);
 }
+/* the labels of picture m (LIMGS) at x,y in VRAM: their entries, made once */
+static void labels_add(int m, int x, int y) {
+    u64 img = LIMGS[m].img;
+    for (Ent *e = ent_first(img); e; e = e->next_same) if (e->kind == 3) return;
+    int n = 0;
+    for (int k = 0; k < NLABEL; k++) {
+        if (LABELS[k].im != m) continue;
+        Ent *e = ent_add(img, LABELS[k].x, LABELS[k].y, LABELS[k].w, LABELS[k].h, 3, k);
+        read_texels(x, y, LABELS[k].x, LABELS[k].y, LABELS[k].w, LABELS[k].h, e->src);
+        e->f = (GFont *)calloc(1, sizeof(GFont));
+        label_learn(e);
+        n++;
+    }
+    rt_log("[ht] %d labels in %016llx", n, (unsigned long long)img);
+}
 /* a known font image: its entries */
 static int fontimg_add(u64 img, int x, int y, int w, int h) {
     int found = 0;
@@ -1425,20 +1509,24 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         ent_learn(e); font_publish(e->f);
         rt_log("[ht] font row in %016llx at %d,%d: em %.2f, baseline %.2f, stroke %.2f, bar %.2f, slant %.2f / %.2f, digits %.2f", (unsigned long long)img, FONT_ROWS[f].x, FONT_ROWS[f].y, e->f->em[0], e->f->base[0], e->f->stroke, e->f->bar, e->f->slant, e->f->dig_sl, e->f->dig_w);
     }
-    if (img == UI_IMG && w == 128 && h == 256) {
-        int have = 0;
-        for (Ent *e = ent_first(img); e; e = e->next_same) if (e->kind == 3) have = 1;
-        if (!have) {
-            for (int k = 0; k < NLABEL; k++) {
-                Ent *e = ent_add(img, LABELS[k].x, LABELS[k].y, LABELS[k].w, LABELS[k].h, 3, k);
-                read_texels(x, y, LABELS[k].x, LABELS[k].y, LABELS[k].w, LABELS[k].h, e->src);
-                e->f = (GFont *)calloc(1, sizeof(GFont));
-                label_learn(e);
-            }
-            rt_log("[ht] %d labels in %016llx", NLABEL, (unsigned long long)img);
-        }
-    }
+    for (int m = 0; m < NLIMG; m++)
+        if (!LIMGS[m].part && img == LIMGS[m].img && w == LIMGS[m].w && h == LIMGS[m].h) { labels_add(m, x, y); found = 1; }
     return found;
+}
+/* a picture part (LIMGS part) found in VRAM: its labels, and a region for it */
+static int part_add(int m) {
+    int x = LIMGS[m].vx, y = LIMGS[m].vy, w = LIMGS[m].w, h = LIMGS[m].h;
+    u64 img = fnv_rect(x, y, w, h);
+    if (img != LIMGS[m].img) return 0;
+    labels_add(m, x, y);
+    reg_add(x, y, w, h, img, 0);
+    /* redrawn now (a map loading, a state loading), not in the frame the banner first shows: a 127x19
+     * word at 8x takes a few ms, and the phase change stalled a beat */
+    for (Ent *e = ent_first(img); e; e = e->next_same)
+        if (e->kind == 3 && (!e->px || e->K != s_K || e->ver != e->f->ver) && !(e->fail_K == s_K && e->fail_ver == e->f->ver) && !ent_make(e)) {
+            e->fail_K = s_K; e->fail_ver = e->f->ver;
+        }
+    return 1;
 }
 static int fontimg_dims(int w, int h) {
     for (int f = 0; f < NSHEET; f++) if (FONT_SHEETS[f].w == w && FONT_SHEETS[f].h == h) return 1;
@@ -1463,6 +1551,9 @@ void ht_on_upload(int x, int y, int w, int h) {
         u64 img = fnv_rect(x, y, w, h);
         if (fontimg_add(img, x, y, w, h)) reg_add(x, y, w, h, img, 0);
     }
+    for (int m = 0; m < NLIMG; m++)   /* an upload holding a picture part (only its rows are hashed) */
+        if (LIMGS[m].part && x <= LIMGS[m].vx && y <= LIMGS[m].vy && x + w >= LIMGS[m].vx + LIMGS[m].w && y + h >= LIMGS[m].vy + LIMGS[m].h)
+            part_add(m);
 }
 void ht_on_write(int x, int y, int w, int h) { reg_drop(x, y, w, h); }
 void ht_on_copy(int sx, int sy, int dx, int dy, int w, int h) {
@@ -1485,9 +1576,15 @@ void ht_on_reset(void) {
         if (!r->ndmg && fnv_rect(r->x, r->y, r->w, r->h) != r->img) { reg_del(i); continue; }
         if (!s_on || r->ndmg) continue;
         if (r->u) glyph_add(r->img, r->u, r->x, r->y, r->w, r->h);
-        else fontimg_add(r->img, r->x, r->y, r->w, r->h);
+        else if (!fontimg_add(r->img, r->x, r->y, r->w, r->h))
+            for (int m = 0; m < NLIMG; m++) if (LIMGS[m].part && r->img == LIMGS[m].img) labels_add(m, r->x, r->y);
     }
     if (!s_on) return;
+    for (int m = 0; m < NLIMG; m++) {   /* picture parts at their place that no region knows */
+        int known = 0;
+        for (int i = 0; i < s_nreg && !known; i++) known = s_reg[i].img == LIMGS[m].img;
+        if (LIMGS[m].part && !known) part_add(m);
+    }
     /* font images at their usual place that no region knows (a state from an older build) */
     for (int k = 0; k < NSHEET + NROW; k++) {
         int x = k < NSHEET ? FONT_SHEETS[k].vx : FONT_ROWS[k - NSHEET].vx, y = k < NSHEET ? FONT_SHEETS[k].vy : FONT_ROWS[k - NSHEET].vy;

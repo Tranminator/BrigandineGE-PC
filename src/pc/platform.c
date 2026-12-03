@@ -227,6 +227,15 @@ static void present(int skipped) {
         g_gpu_dump = (frame_no + 1 >= dump && frame_no + 1 <= dump_to);
         if (g_gpu_dump) rt_log("[gp0] ---- frame %d cursor col=%u row=%u cam %d %d ofs %d %d", frame_no + 1, rd8(0x800E7C48), rd8(0x800E7C50), (int)rd32(0x800A6AB4), (int)rd32(0x800A6AB8), g_gpu.ofs_x, g_gpu.ofs_y);
     }
+    {   /* debug: BRIG_VRAMDUMP=<n> writes the raw VRAM (1024x512 16-bit words) at frame n to <BRIG_SHOT_DIR or .>/vram_<n>.bin */
+        const char *vd = getenv("BRIG_VRAMDUMP");
+        if (vd && atoi(vd) == frame_no) {
+            char path[512];
+            snprintf(path, sizeof path, "%s/vram_%05d.bin", dir ? dir : ".", frame_no);
+            FILE *f = fopen(path, "wb");
+            if (f) { fwrite(g_vram, sizeof g_vram[0], VRAM_W * VRAM_H, f); fclose(f); }
+        }
+    }
     int in_range = (!sf_ || frame_no >= atoi(sf_)) && (!st_ || frame_no <= atoi(st_));
     if (dir && ev && atoi(ev) > 0 && in_range && (frame_no % atoi(ev)) == 0) {
         SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);

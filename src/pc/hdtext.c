@@ -866,7 +866,7 @@ static int run_measure(const char *text, int len, Run *r) {
  * part is laid out over its own ink in the picture (the gaps between the original's ink columns), so
  * no letter spills into the neighbouring sprite */
 /* a row of labels in one picture is set in one font: its size, baseline, width and weight (gsy 0: none) */
-typedef struct { float sy, base, w, stroke, slant; } LGroup;
+typedef struct { float sy, base, w, stroke, slant, dx; } LGroup;   /* dx: the text moved right (cell px) */
 static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain, const LGroup *G) {
     int save = s_ixs; s_ixs = W;
     Rules R;
@@ -937,7 +937,7 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
         }
         if (sx < sy * 0.6f) sx = sy * 0.6f;
         if (sx > sy * 1.6f) sx = sy * 1.6f;
-        float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx) * 0.5f;          /* centred if the width was clamped */
+        float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx) * 0.5f + (G ? G->dx : 0);   /* centred if the width was clamped */
         for (int k = 0; k < r.n; k++) {
             if (!r.has[k]) continue;
             float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx;
@@ -980,7 +980,7 @@ static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx
 /* plaque: on a patterned plate (no one border colour): every colour common on its border is background.
  * row, rowy: the label goes with figures from FONT_ROWS[row - 1] the game draws beside it, their cell's
  * top at rowy in the label: set in their font, one line ("LV." and the level, not two sizes and weights) */
-static const struct { const char *text; int x, y, w, h, plaque, row, rowy; } LABELS[] = {
+static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx; } LABELS[] = {
     { "LEADER|STOCK|PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 32, 8 },
     { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
@@ -990,7 +990,8 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy; } LAB
     { "Profile", 312, 168, 28, 8 }, { "Hex|MP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 448, 168, 30, 8 },
     { "Select", 480, 168, 28, 8 }, { "Action|List", 416, 200, 43, 8 }, { "Back", 464, 200, 21, 8 }, { "Next", 488, 200, 21, 8 },
     { "EXPERT!", 416, 208, 35, 8 }, { "SKILL", 454, 208, 26, 8 }, { "Decide", 480, 208, 28, 8 },
-    { "LV.", 304, 40, 32, 8, 1, 2, 1 },   /* the battle panel's level plate: its figures (5x6) are drawn 1 row below its top */
+    { "LV.", 304, 40, 32, 8, 1, 2, 1, 2 },   /* the level plate: its figures (5x6) are drawn 1 row below its top; the HD
+                                              * "LV." 2 px right, nearer its figures (the user's eye: it looked off to the left) */
 };
 #define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
 #define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
@@ -1187,6 +1188,7 @@ static int label_make(Ent *e, u8 *px, int K) {
     for (int Y = 0; Y < h * K; Y++) for (int X = 0; X < PW; X++) px[(size_t)Y * PW + X] = base[(Y / K) * W + X / K];
     LGroup G;
     label_group(e, &G);
+    G.dx = (float)LABELS[e->def].dx;
     if (LABELS[e->def].row)   /* in the font of the figures beside it */
         for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
             const GFont *rf = q->f;
@@ -1474,11 +1476,13 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
 /* the game's own layout, tidied where the HD text shows it up (hook_list "imm:" entries) */
 int ht_imm(u32 addr, s32 *value) {
     if (!s_on) return 0;
-    /* battle panel: the 3 dots under the level plate start at x 110, the plate's ink is 113..143; at
-     * 115 the row (115..141) sits centred under it */
+    /* battle panel: the 3 dots under the level plate start at x 110, left of the plate (ink 113..143):
+     * 3 px right (5 would centre them exactly; the user found that too far). ORDER's (1 px off) stay */
     u32 ovl = rd32(0x800B6838u);
-    if (addr == 0x800BA3FCu && ovl == 6) { *value += 5; return 1; }
-    if (addr == 0x800CEA5Cu && ovl == 5) { *value += 1; return 1; }   /* ORDER: the plate at 92 (ink 93..123), the dots at 94 */
+    if (addr == 0x800BA3FCu && ovl == 6) { *value += 3; return 1; }
+    /* battle lists of a name and a figure (magic...): the first row at the window's top + 9; 1 px lower
+     * (the user's eye: the HD line sat high in its bar) */
+    if (ovl == 6 && (addr == 0x800C6340u || addr == 0x800C7A98u)) { *value += 1; return 1; }
     /* lists of a name and a figure (magic and its MP cost...): the name (font sheet, 8x12) at y, the figure
      * (8x8 row) at y + 4, the two baselines 1 px apart in the game. The HD name sits higher in its cell
      * (room for its descenders): the figure goes where its baseline meets the name's */

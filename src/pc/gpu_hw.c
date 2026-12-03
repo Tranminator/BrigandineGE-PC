@@ -914,7 +914,10 @@ void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi,
         if (v[i].v > vmax) vmax = v[i].v;
     }
     memset(s_cur_hd, 0, sizeof s_cur_hd);
-    int text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tpage, clut, umin, vmin, umax, vmax, s_cur_hd);
+    /* the texels a polygon samples: its far edges are open (a quad from v 164 to 179 over 15 rows reads
+     * rows 164..178), so a glyph cell drawn by a quad (the castle name's italic letters) is inside it */
+    int lu1 = umax > umin ? umax - 1 : umax, lv1 = vmax > vmin ? vmax - 1 : vmax;
+    int text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tpage, clut, umin, vmin, lu1, lv1, s_cur_hd);
     begin_prim(semi ? g_gpu.semi_mode : -1, text);
     u32 flags = (textured ? 1u : 0) | (raw ? 2u : 0) | (semi ? 4u : 0) | (g_gpu.mask_set ? 8u : 0);
     if (!textured) {                               /* spans the whole 320 width: widened on the wide canvas */

@@ -880,8 +880,10 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     if (t == 0) {
         float stem = hd_stem(em, light), want = f->stroke > stem ? f->stroke : stem;
         if (want > stem + 0.6f) want = stem + 0.6f;   /* (bolder closes the counters of small letters: a 6 like an 8) */
-        if (!light) want = stem;   /* a heavy font is drawn in the HD bold, already its weight: made bolder still,
-                                    * small letters / digits fill in (the game's 2-pixel stems in a 5-pixel digit) */
+        if (!light && em < 12) want = stem;   /* a heavy font is drawn in the HD bold, already its weight: made bolder
+                                    * still, small letters / digits fill in (the game's 2-pixel stems in a 5-pixel digit).
+                                    * Big letters take the game's weight (the castle name's 3-pixel stems in a 15-row
+                                    * cell came out at the HD bold's 1.9: thin, and narrow once squeezed back) */
         /* up and down to the game's bars (not its stems: 1-pixel bars thickened to 2 close the
          * counters of a 6, 8, 9) */
         float bar = f->bar > 0 ? f->bar : f->stroke, wantb = bar > stem ? bar : stem;
@@ -1390,6 +1392,21 @@ static int ent_make(Ent *e) {
     if (!done) { free(px); return 0; }
     int same = e->px && e->K == K;
     free(e->px); e->px = px; e->K = K; e->ver = e->f->ver;
+    {   /* debug: BRIG_HD_GLYPHDIR: each glyph cell and its HD version (PGM) */
+        const char *dir = getenv("BRIG_HD_GLYPHDIR");
+        if (dir && e->kind == 0) {
+            char p[1100]; snprintf(p, sizeof p, "%s/glyph_%04X_%dx%d.pgm", dir, (unsigned)e->def, e->sw, e->sh);
+            FILE *f = fopen(p, "wb");
+            if (f) {
+                fprintf(f, "P5\n%d %d\n255\n", PW * 2, PH);
+                for (int Y = 0; Y < PH; Y++) {
+                    for (int X = 0; X < PW; X++) fputc(e->src[(Y / K) * e->sw + X / K] * 16, f);
+                    for (int X = 0; X < PW; X++) fputc(px[(size_t)Y * PW + X] * 16, f);
+                }
+                fclose(f);
+            }
+        }
+    }
     if (same && e->gen == s_gen && s_atlas) { hw_text_flush(); atlas_upload(e); }   /* redrawn in place */
     else e->gen = 0;
     return 1;
@@ -1467,7 +1484,7 @@ static void glyph_add(u64 img, unsigned u, int x, int y, int w, int h) {
     e->f = gfont(W, h);
     ent_learn(e);
     font_publish(e->f);
-    if (TRACE) rt_log("[ht] glyph U+%04X cell %dx%d em %.2f base %.2f width %.2f stroke %.2f bar %.2f", u, W, h, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar);
+    if (TRACE) rt_log("[ht] glyph U+%04X cell %dx%d em %.2f base %.2f width %.2f stroke %.2f bar %.2f slant %.2f", u, W, h, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar, e->f->slant);
 }
 /* the labels of picture m (LIMGS) at x,y in VRAM: their entries, made once */
 static void labels_add(int m, int x, int y) {

@@ -424,7 +424,10 @@ static void vram_from_wide(Rc r) {
 }
 
 static void lay_emit(void);
+static void lay_emit_sprites(void);
 static int s_nlay;   /* glyphs held for laying out (lay_emit) */
+static int s_npq;    /* glyph quads held for laying out (poly_emit) */
+static int s_npblank; /* ... and blank quads (spaces) skipped among them */
 /* the line drawn last (kept between holds: a space the game draws as a blank sprite ends a hold) */
 static struct { int on, y, h, end; float pen; } s_ll;
 static void flush(void) {
@@ -762,7 +765,7 @@ int hw_set_scale(int scale) {
 
 int hw_scale(void) { return g_hw_on ? s_scale : 1; }
 int hw_max_scale(void) { init_once(); return s_max_scale; }
-void hw_invalidate(void) { s_nlay = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
+void hw_invalidate(void) { s_nlay = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
 
 /* ------------------------------------------------------------------ primitive intake */
 static void begin_prim(int semi_mode_needed, int text) {
@@ -853,7 +856,7 @@ static int lay_cmp(const void *a, const void *b) {
     const LayG *p = (const LayG *)a, *q = (const LayG *)b;
     return p->y != q->y ? p->y - q->y : p->x - q->x;
 }
-static void lay_emit(void) {
+static void lay_emit_sprites(void) {
     if (!s_nlay) return;
     int n = s_nlay; s_nlay = 0;
     qsort(s_lay, (size_t)n, sizeof s_lay[0], lay_cmp);
@@ -903,9 +906,92 @@ static void lay_emit(void) {
     g_gpu.area_x0 = sx0; g_gpu.area_y0 = sy0; g_gpu.area_x1 = sx1; g_gpu.area_y1 = sy1; g_gpu.semi_mode = ssm;
 }
 
+/* Glyph cells drawn by quads (the castle name before a battle: each letter a sheared quad, at the
+ * advances of the game's pixel font) are laid out in their line too, like the glyph sprites above: the
+ * HD letters at the HD font's advances, the line kept centred where the game's was. Only quads with an
+ * HD image are held, so with HD text off nothing changes. */
+typedef struct {
+    HwV v[4];
+    int gouraud, raw, semi, semi_mode, mask, ax0, ay0, ax1, ay1, gl, gr, cls;
+    u32 tpage, clut, hd[4];
+    float ox, adv, cx;   /* cx: the cell's left edge on the quad's top row */
+} PolyG;
+static PolyG s_pq[128];
+static struct { int y; float cx; } s_pblank[32];   /* blank quads (spaces) skipped among the held ones */
+static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, int held);
+static int pq_cmp(const void *a, const void *b) {
+    const PolyG *p = (const PolyG *)a, *q = (const PolyG *)b;
+    return p->v[0].y != q->v[0].y ? p->v[0].y - q->v[0].y : (p->cx > q->cx) - (p->cx < q->cx);
+}
+static void poly_emit(void) {
+    if (!s_npq) { s_npblank = 0; return; }
+    int n = s_npq; s_npq = 0;
+    qsort(s_pq, (size_t)n, sizeof s_pq[0], pq_cmp);
+    int sx0 = g_gpu.area_x0, sy0 = g_gpu.area_y0, sx1 = g_gpu.area_x1, sy1 = g_gpu.area_y1, ssm = g_gpu.semi_mode;
+    for (int a = 0; a < n; ) {
+        /* a line: quads on the same row, each letter close after the last */
+        int b = a + 1;
+        while (b < n && s_pq[b].v[0].y == s_pq[a].v[0].y && s_pq[b].v[2].y == s_pq[a].v[2].y &&
+               s_pq[b].cx - s_pq[b - 1].cx <= 40) b++;
+        float dx[128] = { 0 };
+        if (b - a > 1) {
+            /* the game's ink gaps: the usual one between letters, a wider one is a word space */
+            int gaps[128], ng = 0;
+            for (int i = a + 1; i < b; i++)
+                gaps[ng++] = (int)(s_pq[i].cx + s_pq[i].gl) - (int)(s_pq[i - 1].cx + s_pq[i - 1].gr + 1);
+            int sorted[128]; memcpy(sorted, gaps, sizeof(int) * (size_t)ng);
+            qsort(sorted, (size_t)ng, sizeof(int), int_cmp);
+            int med = sorted[ng / 2];
+            float pen = s_pq[a].cx + s_pq[a].ox, start = pen;
+            for (int i = a; i < b; i++) {
+                PolyG *G = &s_pq[i];
+                if (i > a) {
+                    /* a space: the game's space quad between the two letters, at its own advance (its left
+                     * edge to the next letter's); else a wider ink gap than usual */
+                    float sp = -1;
+                    for (int k = 0; k < s_npblank; k++)
+                        if (s_pblank[k].y == G->v[0].y && s_pblank[k].cx > s_pq[i - 1].cx && s_pblank[k].cx < G->cx)
+                            sp = G->cx - s_pblank[k].cx;
+                    int g = gaps[i - a - 1];
+                    if (sp > 0) pen += sp;
+                    else if (g > med + 3) pen += (float)(g - med);
+                }
+                float qx = pen - G->ox;
+                dx[i - a] = qx - G->cx;
+                pen = qx + G->ox + G->adv;
+            }
+            /* centred where the game's line was (ink to ink) */
+            float game_c = 0.5f * ((s_pq[a].cx + s_pq[a].gl) + (s_pq[b - 1].cx + s_pq[b - 1].gr + 1));
+            float shift = game_c - 0.5f * (start + pen);
+            for (int i = a; i < b; i++) dx[i - a] += shift;
+        }
+        for (int i = a; i < b; i++) {
+            PolyG *G = &s_pq[i];
+            HwV q[4];
+            int d = (int)lroundf(dx[i - a]);
+            for (int k = 0; k < 4; k++) { q[k] = G->v[k]; q[k].x += d; }
+            g_gpu.area_x0 = G->ax0; g_gpu.area_y0 = G->ay0; g_gpu.area_x1 = G->ax1; g_gpu.area_y1 = G->ay1;
+            g_gpu.semi_mode = G->semi_mode;
+            int ms = g_gpu.mask_set; g_gpu.mask_set = G->mask;
+            memcpy(s_cur_hd, G->hd, sizeof s_cur_hd);
+            poly_draw(q, 4, G->gouraud, 1, G->raw, G->semi, G->tpage, G->clut, 1);
+            g_gpu.mask_set = ms;
+        }
+        a = b;
+    }
+    s_npblank = 0;
+    memset(s_cur_hd, 0, sizeof s_cur_hd);
+    g_gpu.area_x0 = sx0; g_gpu.area_y0 = sy0; g_gpu.area_x1 = sx1; g_gpu.area_y1 = sy1; g_gpu.semi_mode = ssm;
+}
+static void lay_emit(void) { poly_emit(); lay_emit_sprites(); }
+
 void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut) {
     if (!ready()) return;
-    lay_emit();
+    lay_emit_sprites();
+    poly_draw(v, nv, gouraud, textured, raw, semi, tpage, clut, 0);
+}
+
+static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, int held) {
     int umin = 255, vmin = 255, umax = 0, vmax = 0;
     for (int i = 0; i < nv; i++) {
         if (v[i].u < umin) umin = v[i].u;
@@ -913,11 +999,46 @@ void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi,
         if (v[i].v < vmin) vmin = v[i].v;
         if (v[i].v > vmax) vmax = v[i].v;
     }
-    memset(s_cur_hd, 0, sizeof s_cur_hd);
     /* the texels a polygon samples: its far edges are open (a quad from v 164 to 179 over 15 rows reads
      * rows 164..178), so a glyph cell drawn by a quad (the castle name's italic letters) is inside it */
     int lu1 = umax > umin ? umax - 1 : umax, lv1 = vmax > vmin ? vmax - 1 : vmax;
-    int text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tpage, clut, umin, vmin, lu1, lv1, s_cur_hd);
+    int text = held;                    /* (held: its HD image was looked up when it came) */
+    if (!held) {
+        memset(s_cur_hd, 0, sizeof s_cur_hd);
+        text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tpage, clut, umin, vmin, lu1, lv1, s_cur_hd);
+        /* a letter's quad (top and bottom rows level, one texel per pixel across): held for its line */
+        PolyG *G = s_npq < (int)(sizeof s_pq / sizeof s_pq[0]) ? &s_pq[s_npq] : NULL;
+        int cw, cu, cls, gl, gr; float ox, adv;
+        if (text && G && nv == 4 && v[0].y == v[1].y && v[2].y == v[3].y && v[2].y > v[0].y &&
+            v[1].x - v[0].x == umax - umin && v[3].x - v[2].x == umax - umin && v[0].u == umin && v[1].u == umax &&
+            ht_lay(&ox, &adv, &cw, &cu, &gl, &gr, &cls)) {
+            for (int k = 0; k < 4; k++) G->v[k] = v[k];
+            G->gouraud = gouraud; G->raw = raw; G->semi = semi; G->semi_mode = g_gpu.semi_mode; G->mask = g_gpu.mask_set;
+            G->ax0 = g_gpu.area_x0; G->ay0 = g_gpu.area_y0; G->ax1 = g_gpu.area_x1; G->ay1 = g_gpu.area_y1;
+            G->tpage = tpage; G->clut = clut; memcpy(G->hd, s_cur_hd, sizeof G->hd);
+            G->ox = ox; G->adv = adv; G->gl = gl; G->gr = gr; G->cls = cls;
+            G->cx = (float)(v[0].x - (umin - cu));
+            s_npq++;
+            memset(s_cur_hd, 0, sizeof s_cur_hd);
+            before_sw_write(prim_bounds(v, nv));
+            return;
+        }
+        /* a blank quad between held letters (the game's space: every texel index 0, a transparent CLUT
+         * colour) draws nothing: skipped, so the line goes on (drawing it could flush the batch) */
+        if (s_npq && textured && !text && ht_blank(tpage, umin, vmin, lu1, lv1) &&
+            g_vram[((clut >> 6) & 0x1FF) * VRAM_W + (clut & 0x3F) * 16] == 0) {
+            if (s_npblank < (int)(sizeof s_pblank / sizeof s_pblank[0]) && nv == 4) {
+                s_pblank[s_npblank].y = v[0].y; s_pblank[s_npblank].cx = (float)v[0].x; s_npblank++;
+            }
+            before_sw_write(prim_bounds(v, nv));
+            return;
+        }
+        if (s_npq) {                    /* something else: the held line first (drawing order) */
+            u32 keep[4]; memcpy(keep, s_cur_hd, sizeof keep);
+            poly_emit();
+            memcpy(s_cur_hd, keep, sizeof keep);
+        }
+    }
     begin_prim(semi ? g_gpu.semi_mode : -1, text);
     u32 flags = (textured ? 1u : 0) | (raw ? 2u : 0) | (semi ? 4u : 0) | (g_gpu.mask_set ? 8u : 0);
     if (!textured) {                               /* spans the whole 320 width: widened on the wide canvas */

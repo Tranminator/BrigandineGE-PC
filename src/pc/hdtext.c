@@ -152,21 +152,26 @@ static void atlas_upload(Ent *e) {
 /* the glyph builders (hook_list.txt): a0 = pointer to the character (ASCII, or a Shift-JIS pair),
  * or a glyph index made by 80020A74 from a Shift-JIS code; the next cell-sized upload is that character */
 static unsigned s_pending; static u32 s_pending_vb, s_last_sjis;
+static RecompFn s_pending_fn;   /* the builder of the pending character (to build the others with: font_seed) */
+static int s_pending_code;      /* its input: 1 a glyph index, 2 a pointer to a Shift-JIS pair, 0 to an ASCII byte */
+void f_main_8001D004(Ctx *c); void f_main_8001D23C(Ctx *c); void f_main_8001D428(Ctx *c); void f_main_8001D6E8(Ctx *c);
+void f_main_8001DAA4(Ctx *c); void f_main_8001DC78(Ctx *c); void f_main_8001DF8C(Ctx *c); void f_main_80020A74(Ctx *c);
 static void glyph_from_ptr(Ctx *c) {
     u32 b0 = rd8(c->r[4]);
+    s_pending_code = b0 >= 0x80 ? 2 : 0;
     s_pending = b0 >= 0x80 ? kanji_sjis_unicode((b0 << 8) | rd8(c->r[4] + 1)) : b0;
     if (s_pending == '$') s_pending = 0x2026;   /* the English patch's font draws an ellipsis there */
     s_pending_vb = g_vblank_count;
 }
-static void glyph_from_code(Ctx *c) { (void)c; s_pending = kanji_sjis_unicode(s_last_sjis); s_pending_vb = g_vblank_count; }
+static void glyph_from_code(Ctx *c) { (void)c; s_pending = kanji_sjis_unicode(s_last_sjis); s_pending_vb = g_vblank_count; s_pending_code = 1; }
 void hook_f_main_80020A74(Ctx *c) { s_last_sjis = c->r[4] & 0xFFFF; }
-void hook_f_main_8001D004(Ctx *c) { glyph_from_ptr(c); }
-void hook_f_main_8001D23C(Ctx *c) { glyph_from_ptr(c); }
-void hook_f_main_8001D428(Ctx *c) { glyph_from_ptr(c); }
-void hook_f_main_8001D6E8(Ctx *c) { glyph_from_ptr(c); }
-void hook_f_main_8001DAA4(Ctx *c) { glyph_from_code(c); }
-void hook_f_main_8001DC78(Ctx *c) { glyph_from_code(c); }
-void hook_f_main_8001DF8C(Ctx *c) { glyph_from_code(c); }
+void hook_f_main_8001D004(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D004; }
+void hook_f_main_8001D23C(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D23C; }
+void hook_f_main_8001D428(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D428; }
+void hook_f_main_8001D6E8(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D6E8; }
+void hook_f_main_8001DAA4(Ctx *c) { glyph_from_code(c); s_pending_fn = f_main_8001DAA4; }
+void hook_f_main_8001DC78(Ctx *c) { glyph_from_code(c); s_pending_fn = f_main_8001DC78; }
+void hook_f_main_8001DF8C(Ctx *c) { glyph_from_code(c); s_pending_fn = f_main_8001DF8C; }
 static int is_glyph_cell(int w, int h) { return w >= 2 && w <= 6 && h >= 11 && h <= 16; }
 
 
@@ -269,10 +274,14 @@ struct GFont {
     int nodesc;                  /* its characters have no descenders (a row of digits / capitals) */
 };
 static GFont s_gf[12];
+typedef struct Seed { int W, h, n; unsigned u[64]; u8 idx[64][16 * 24]; } Seed;
+static Seed *s_seed[12];   /* a glyph cell font's every letter, built by the game's own builder (font_seed) */
+static int seeded(const GFont *f) { int i = (int)(f - s_gf); return i >= 0 && i < 12 && s_seed[i] && s_seed[i]->n; }
 static GFont *gfont(int w, int h) {
     for (int i = 0; i < 12; i++) if (s_gf[i].w == w && s_gf[i].h == h) return &s_gf[i];
     for (int i = 0; i < 12; i++) if (!s_gf[i].w) { s_gf[i].w = w; s_gf[i].h = h; return &s_gf[i]; }
     memset(&s_gf[11], 0, sizeof s_gf[11]); s_gf[11].w = w; s_gf[11].h = h;
+    free(s_seed[11]); s_seed[11] = NULL;
     return &s_gf[11];
 }
 static float medianf(const float *a, int n) {
@@ -1067,6 +1076,7 @@ static void cell_pos(const Ent *e, int n, int *cx, int *cy, unsigned *u) {
 /* learn an entry's cells into its font (colours first: the size rules need them) */
 static void ent_learn(Ent *e) {
     if (e->kind == 3) return;   /* labels learn in label_make */
+    if (e->kind == 0 && seeded(e->f)) return;   /* it learnt from its whole alphabet (font_seed) */
     int cw, ch, n = ent_cells(e, &cw, &ch);
     static u8 idx[16 * 24];
     for (int pass = 0; pass < 2; pass++)
@@ -1316,6 +1326,68 @@ static int ent_make(Ent *e) {
     return 1;
 }
 
+/* A glyph cell font learns from its whole alphabet the first time one of its cells is seen, not from
+ * the few letters on screen: the game builds a cell from its font in RAM (or the BIOS font) by a fixed
+ * routine, so the same routine run for every letter gives exactly the cells the game would make. A
+ * font learnt from four letters ("Nettle" right after a state load) had a wrong width / stroke and
+ * drew the name with strokes running into each other until more text was seen. */
+static void seed_learn(GFont *f) {
+    Seed *sd = s_seed[f - s_gf];
+    int w = f->w, h = f->h, nd = f->nodesc; unsigned ver = f->ver;
+    memset(f, 0, sizeof *f);
+    f->w = w; f->h = h; f->nodesc = nd; f->ver = ver;
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < sd->n; k++) {
+            if (pass == 0) font_learn_colours(f, sd->idx[k], sd->W, sd->h);
+            else font_learn_metrics(f, sd->idx[k], sd->W, sd->h, sd->u[k]);
+        }
+}
+/* the builder run for character ch (ASCII), in a corner of RAM put back as it was; the cell's texels */
+static void seed_build(RecompFn fn, int code, unsigned ch, int w, int h, u8 *idx) {
+    enum { SCR = 0x801F0000u, SZ = 0x2000 };   /* cell at SCR, the text at +0x800, the stack below the end */
+    static u8 keep[SZ];
+    unsigned sp = s_pending, sc = s_pending_code; u32 svb = s_pending_vb, ssj = s_last_sjis; RecompFn sf = s_pending_fn;
+    memcpy(keep, g_ram + (SCR & (RAM_SIZE - 1)), SZ);
+    u32 sj = ch <= '9' ? 0x824Fu + (ch - '0') : ch <= 'Z' ? 0x8260u + (ch - 'A') : 0x8281u + (ch - 'a');
+    Ctx t; memset(&t, 0, sizeof t);
+    if (code == 1) { t.r[4] = sj; f_main_80020A74(&t); t.r[4] = t.r[2]; }
+    else {
+        if (code == 2) { wr8(SCR + 0x800, (u8)(sj >> 8)); wr8(SCR + 0x801, (u8)sj); wr8(SCR + 0x802, 0); }
+        else { wr8(SCR + 0x800, (u8)ch); wr8(SCR + 0x801, 0); }
+        t.r[4] = SCR + 0x800;
+    }
+    t.r[5] = SCR; t.r[29] = SCR + SZ - 64;
+    fn(&t);
+    for (int j = 0; j < h; j++) for (int i = 0; i < w * 4; i++) {
+        u8 b = rd8(SCR + (u32)(j * w * 2 + i / 2));
+        idx[j * 24 + i] = (u8)(i & 1 ? b >> 4 : b & 15);
+    }
+    memcpy(g_ram + (SCR & (RAM_SIZE - 1)), keep, SZ);
+    s_pending = sp; s_pending_code = (int)sc; s_pending_vb = svb; s_last_sjis = ssj; s_pending_fn = sf;
+}
+static void font_seed(GFont *f, unsigned u, int x, int y, int w, int h) {
+    int slot = (int)(f - s_gf);
+    if (slot < 0 || slot >= 12 || s_seed[slot] || !s_pending_fn) return;
+    Seed *sd = (Seed *)calloc(1, sizeof *sd);
+    if (!sd) return;
+    s_seed[slot] = sd;   /* tried once (n stays 0 if the check below fails: the font learns as it goes) */
+    sd->W = w * 4; sd->h = h;
+    /* the check: the builder run here makes the very cell the game just uploaded */
+    unsigned a = latin(u);
+    if (a >= 128 || !isalnum((int)a)) return;
+    static u8 got[16 * 24], vr[16 * 24];
+    seed_build(s_pending_fn, s_pending_code, a, w, h, got);
+    read_texels(x, y, 0, 0, w * 4, h, vr);
+    for (int j = 0; j < h; j++) for (int i = 0; i < w * 4; i++) if (got[j * 24 + i] != vr[j * w * 4 + i]) {
+        if (TRACE) rt_log("[ht] cell %dx%d: the builder does not remake U+%04X, its font learns as it goes", w * 4, h, u);
+        return;
+    }
+    static const char AL[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    for (int k = 0; AL[k]; k++) { seed_build(s_pending_fn, s_pending_code, (unsigned char)AL[k], w, h, sd->idx[k]); sd->u[k] = (unsigned char)AL[k]; }
+    sd->n = (int)strlen(AL);
+    seed_learn(f);
+    if (TRACE) rt_log("[ht] cell %dx%d: learnt from its %d letters", w * 4, h, sd->n);
+}
 /* a glyph cell upload: its entry (made the first time this cell content is seen) */
 static void glyph_add(u64 img, unsigned u, int x, int y, int w, int h) {
     int W = w * 4;
@@ -1381,6 +1453,7 @@ void ht_on_upload(int x, int y, int w, int h) {
     if (!s_on) return;
     if (is_glyph_cell(w, h) && s_pending && g_vblank_count - s_pending_vb < 2) {
         u64 img = fnv_rect(x, y, w, h);
+        if (w * 4 <= 24 && h <= 16) font_seed(gfont(w * 4, h), s_pending, x, y, w, h);
         glyph_add(img, s_pending, x, y, w, h);
         reg_add(x, y, w, h, img, s_pending);
         s_pending = 0;
@@ -1559,6 +1632,7 @@ void ht_set_font(int family) {
         if (e->kind == 3) { unsigned ver = e->f->ver; memset(e->f, 0, sizeof *e->f); e->f->ver = ver + 1; label_learn(e); }
         else ent_learn(e);
     }
+    for (int i = 0; i < 12; i++) if (s_gf[i].w && seeded(&s_gf[i])) seed_learn(&s_gf[i]);
     for (int i = 0; i < 12; i++) if (s_gf[i].w) font_publish(&s_gf[i]);
     for (int i = 0; i < s_all_n; i++) { Ent *e = s_all[i]; free(e->px); e->px = NULL; e->fail_K = 0; e->fail_ver = 0; }
     atlas_clear();

@@ -187,14 +187,27 @@ int hook_f_ov2_800B95D0(Ctx *c) {
     return 1;
 }
 
+/* the left of a screen rectangle (half width hw, rows y..y+h from the centre) projected on the battle
+ * map by main func 80029918, as the game does for its view rectangle (0x800A6740 -> 0x800A6748) */
+static s32 proj_left(Ctx *c, s32 hw, s32 y, s32 h) {
+    u32 sp0 = c->r[29], sp = sp0 - 0x28, ra = c->r[31];
+    wr16(sp + 0x10, (u16)(s16)-hw); wr16(sp + 0x12, (u16)(s16)y);
+    wr16(sp + 0x14, (u16)(2 * hw)); wr16(sp + 0x16, (u16)(s16)h);
+    c->r[29] = sp; c->r[4] = sp + 0x10; c->r[5] = sp + 0x18; c->r[6] = 0x480;
+    f_main_80029918(c);
+    c->r[29] = sp0; c->r[31] = ra;
+    return (s16)rd16(sp + 0x18);
+}
+
 /* Battle camera clamp (overlay func 800B96F4, replaced on the wide battle map): the camera stays
  * inside the map. Its x limit is (view x + 160) / 3 + 160, view x being the left of the screen
  * projected on the map (0x800A6748, from the view rectangle by main func 80029918).
  * Tilted view: beyond the map edge it shows the sky and the map's side. With the wide view rectangle
  * that projection reaches further out (-323 for -243), so the camera went ~27 units closer to the
- * edge than at 4:3: the battle opened with the map edge pushed in and a sky corner under the panel,
- * until the cursor moved the camera back. The limit is taken from the 4:3 rectangle projected the
- * same way: the camera stops where it did, the wide sides show what lies beyond.
+ * edge, and the wide side added E pixels of sky on top: the map edge stood far in, with a wide sky
+ * wedge, until the cursor moved the camera back. The limit is taken from the 4:3 rectangle, moved in
+ * by E pixels measured on the map at the picture's middle rows: beyond the edge the wide picture
+ * shows as much sky as the 4:3 one did.
  * Top-down: nothing is drawn beyond the map, so the wide picture would show leftovers: the limit
  * becomes 160 + E, the wide picture's half width. The z part is the original in both. */
 int hook_f_ov2_800B96F4(Ctx *c) {
@@ -208,13 +221,10 @@ int hook_f_ov2_800B96F4(Ctx *c) {
     s32 xmin;
     if (s_vb - s_flat_seen <= 3) xmin = (160 + s_clip_wide) << 8;
     else {
-        u32 sp0 = c->r[29], sp = sp0 - 0x28, ra = c->r[31];
-        wr16(sp + 0x10, (u16)(s16)-160); wr16(sp + 0x12, rd16(RAM_VIEW_RECT + 2));
-        wr16(sp + 0x14, 320); wr16(sp + 0x16, rd16(RAM_VIEW_RECT + 6));
-        c->r[29] = sp; c->r[4] = sp + 0x10; c->r[5] = sp + 0x18; c->r[6] = 0x480;
-        f_main_80029918(c);
-        c->r[29] = sp0; c->r[31] = ra;
-        xmin = (((s32)(s16)rd16(sp + 0x18) + 0xA0) / 3 + 0xA0) << 8;
+        s32 ry = (s16)rd16(RAM_VIEW_RECT + 2), rh = (s16)rd16(RAM_VIEW_RECT + 6);
+        s32 x43 = proj_left(c, 160, ry, rh);
+        s32 in = proj_left(c, 160, -8, 16) - proj_left(c, 160 + s_clip_wide, -8, 16);
+        xmin = ((x43 + 0xA0) / 3 + 0xA0 + in) << 8;
     }
     s32 xmax = 0x41F00 - xmin;
     s32 ac = (s32)rd32(0x800A67AC);

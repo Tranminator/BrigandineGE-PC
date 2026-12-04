@@ -1,3 +1,4 @@
+#include <time.h>
 /* HD text: glyph cells and font sheets redrawn with a vector font. See hdtext.h. */
 #include "hdtext.h"
 #include "gpu.h"
@@ -1053,6 +1054,10 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
     { "LV.", 304, 40, 32, 8, 1, 2, 1, 2 },   /* the level plate: its figures (5x6) are drawn 1 row below its top; the HD
                                               * "LV." 2 px right, nearer its figures (the user's eye: it looked off to the left) */
     { "ORGANIZE PHASE", 0, 0, 127, 19, 0, 0, 0, 0, 1 }, { "ATTACK PHASE", 127, 0, 126, 19, 0, 0, 0, 0, 1 },   /* the phase banners */
+    { "TURN", 416, 48, 88, 24 },   /* the battle's "TURN n" banner: the word, and its figures (16x24 cells, one per digit) */
+    { "0", 256, 120, 16, 24 }, { "1", 272, 120, 16, 24 }, { "2", 288, 120, 16, 24 }, { "3", 304, 120, 16, 24 },
+    { "4", 320, 120, 16, 24 }, { "5", 336, 120, 16, 24 }, { "6", 352, 120, 16, 24 }, { "7", 368, 120, 16, 24 },
+    { "8", 384, 120, 16, 24 }, { "9", 400, 120, 16, 24 },
 };
 #define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
 #define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
@@ -1305,7 +1310,9 @@ static void label_group(const Ent *e, LGroup *G) {
     for (int k = 0; k < nw; k++) ws[k] = (iw[k] - G->slant * (G->base - top)) / rw[k];   /* (upright width: less the lean over the letters' height) */
     G->w = medianf(ws, nw) / G->sy;
 }
+static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static int label_make(Ent *e, u8 *px, int K) {
+    double t0 = TRACE ? now_ms() : 0;
     int W = e->sw, h = e->sh, PW = W * K;
     u8 *txt = (u8 *)malloc((size_t)W * h), *base = (u8 *)malloc((size_t)W * h);
     label_split(e, txt, base);
@@ -1322,7 +1329,7 @@ static int label_make(Ent *e, u8 *px, int K) {
             break;
         }
     int ok = label_draw(e->f, txt, W, h, LABELS[e->def].text, K, px, PW, LABELS[e->def].plaque, &G);
-    if (TRACE) rt_log("[ht] label \"%s\" %s", LABELS[e->def].text, ok ? "redrawn" : "kept");
+    if (TRACE) rt_log("[ht] label \"%s\" %s (%.1f ms, vblank %u)", LABELS[e->def].text, ok ? "redrawn" : "kept", now_ms() - t0, g_vblank_count);
     free(txt); free(base);
     if (ok) label_debug(e, px, K);
     return ok;
@@ -1500,6 +1507,14 @@ static void labels_add(int m, int x, int y) {
         n++;
     }
     rt_log("[ht] %d labels in %016llx", n, (unsigned long long)img);
+    /* banner words (19 px and up: the phase banners, "TURN" and its figures) redrawn now (a map, a battle
+     * or a state loading), not in the frame they first show: such a word at 8x takes a few ms, and the
+     * phase change, then the turn banner, stalled a beat */
+    for (Ent *e = ent_first(img); e; e = e->next_same)
+        if (e->kind == 3 && LABELS[e->def].h >= 19 && (!e->px || e->K != s_K || e->ver != e->f->ver) &&
+            !(e->fail_K == s_K && e->fail_ver == e->f->ver) && !ent_make(e)) {
+            e->fail_K = s_K; e->fail_ver = e->f->ver;
+        }
 }
 /* a known font image: its entries */
 static int fontimg_add(u64 img, int x, int y, int w, int h) {
@@ -1537,12 +1552,6 @@ static int part_add(int m) {
     if (img != LIMGS[m].img) return 0;
     labels_add(m, x, y);
     reg_add(x, y, w, h, img, 0);
-    /* redrawn now (a map loading, a state loading), not in the frame the banner first shows: a 127x19
-     * word at 8x takes a few ms, and the phase change stalled a beat */
-    for (Ent *e = ent_first(img); e; e = e->next_same)
-        if (e->kind == 3 && (!e->px || e->K != s_K || e->ver != e->f->ver) && !(e->fail_K == s_K && e->fail_ver == e->f->ver) && !ent_make(e)) {
-            e->fail_K = s_K; e->fail_ver = e->f->ver;
-        }
     return 1;
 }
 static int fontimg_dims(int w, int h) {

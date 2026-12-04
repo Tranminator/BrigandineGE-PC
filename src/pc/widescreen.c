@@ -250,6 +250,13 @@ s32 ws_imm(u32 addr, s32 value) {
         s32 t = (s32)rd32(0x800A69ACu);
         return value + t * t / 3 * g_ws_extra / (320 - 98);
     }
+    /* battle "TURN n" banner (ov2 800BF84C / 800BF850): the same slide on the same t, x = t*t/3 + 96 or
+     * 104 (the number 96 px on): held at t 26 (x 321 / 329) it peeked in on the wide map likewise */
+    if (addr == 0x800BF84Cu || addr == 0x800BF850u) {
+        if (ovl != 6 || !g_ws_extra) return value;
+        s32 t = (s32)rd32(0x800A69ACu);
+        return value + t * t / 3 * g_ws_extra / (320 - value);
+    }
     if (addr >= 0x800B0000u) {                        /* strategy map camera follow box (ov1) */
         if (ovl != 5 || !g_ws_extra) return value;
         /* the box is +-3.22 columns: ~129 px on its nearest (most magnified, ~40 px a column) row, where

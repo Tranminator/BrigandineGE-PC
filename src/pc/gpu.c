@@ -392,8 +392,8 @@ void gpu_gp0_packet(const u32 *w, int n) {
                 for (int i = 0; i < 4; i++) if (v[i].x < 0 || v[i].x > 320) out = 1;
                 if (out) ws_terrain_poly();
             }
-            /* ... and on to the right after its last piece (x 256..320, u 0..64): u 64..128 from x 320 */
-            if (g_ws_mask_y && quad && tex && v[0].x == 256 && v[0].y % 240 == g_ws_mask_y - 2 && v[3].x == 320 &&
+            /* ... and on to the right after its last piece (x 256..320, u 0..64): u 64..128 from x 320 (also sliding) */
+            if (g_ws_mask_y && quad && tex && v[0].x == 256 && v[0].y % 240 >= g_ws_mask_y - 2 && v[3].x == 320 &&
                 v[3].y == v[0].y + 48 && v[0].u == 0 && v[1].u == 64)
                 hw_rect(320, v[0].y, 64, 48, v[0].r, v[0].g, v[0].b, tex, raw, semi, 64, v[0].v, clut);
         }
@@ -450,8 +450,9 @@ void gpu_gp0_packet(const u32 *w, int n) {
             if (hw > 0) hw_rect(hx, y, hw, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, hu, v, clut);
         }
         /* wide battle map: the panel's stone background (128x48 tiles from x 0, in either display buffer)
-         * goes on to the left */
-        if (g_hw_on && g_ws_mask_y && tex && x == 0 && y % 240 == g_ws_mask_y - 2 && ww == 128 && hh == 48 && u == 0) {
+         * goes on to the left; also while the panel slides up from the bottom (its top rule, a screen-wide
+         * line, is widened: without its stone the sides kept that line from each frame over the map) */
+        if (g_hw_on && g_ws_mask_y && tex && x == 0 && y % 240 >= g_ws_mask_y - 2 && ww == 128 && hh == 48 && u == 0) {
             hw_rect(-128, y, 128, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, u, v, clut);
         }
         /* the rune picture, whole (240 rows from v 0) or a band of it at its own rows */

@@ -1032,7 +1032,8 @@ static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx
 #define UI_IMG 0xfea4ed34494f51c2ull
 /* plaque: on a patterned plate (no one border colour): every colour common on its border is background.
  * row, rowy: the label goes with figures from FONT_ROWS[row - 1] the game draws beside it, their cell's
- * top at rowy in the label: set in their font, one line ("LV." and the level, not two sizes and weights) */
+ * top at rowy in the label: set in their font, one line ("LV." and the level, not two sizes and weights);
+ * row < 0: the figures are from FONT_SHEETS[-row - 1] */
 /* the pictures labels are drawn in: a whole upload (the STAY.BIN UI sheet), or a part of a bigger one
  * at its place in VRAM (part: the strategy map's texture page carries the phase banners' words below
  * map tiles that change with the map, so only the words' rows are hashed) */
@@ -1058,6 +1059,8 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
     { "0", 256, 120, 16, 24 }, { "1", 272, 120, 16, 24 }, { "2", 288, 120, 16, 24 }, { "3", 304, 120, 16, 24 },
     { "4", 320, 120, 16, 24 }, { "5", 336, 120, 16, 24 }, { "6", 352, 120, 16, 24 }, { "7", 368, 120, 16, 24 },
     { "8", 384, 120, 16, 24 }, { "9", 400, 120, 16, 24 },
+    { "+", 424, 144, 7, 7, 0, -1, -3 },   /* the level-up stat gains' sign: drawn before figures from the font sheet,
+                                           * 3 rows below their cell's top ("STR +1") */
 };
 #define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
 #define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
@@ -1320,7 +1323,25 @@ static int label_make(Ent *e, u8 *px, int K) {
     LGroup G;
     label_group(e, &G);
     G.dx = (float)LABELS[e->def].dx;
-    if (LABELS[e->def].row)   /* in the font of the figures beside it */
+    if (LABELS[e->def].row < 0)   /* beside figures from FONT_SHEETS[-row - 1]: in the sheet's font, on its line */
+        for (const Ent *q = ent_first(FONT_SHEETS[-LABELS[e->def].row - 1].img); q; q = q->next_same) {
+            const GFont *sf = q->f;
+            if (q->kind != 1 || !sf || sf->em[0] <= 0 || sf->base[0] == 0) continue;
+            G.sy = sf->em[0]; G.base = LABELS[e->def].rowy + sf->base[0]; G.stroke = sf->stroke; G.slant = 0;
+            G.w = sf->wfac > 0 ? sf->wfac : 1.0f;
+            /* the sign whole inside its picture (the game's sits lower in the line than the HD
+             * font's: the picture starts below the HD sign's top), moved as little as needed */
+            float bx[4];
+            if (kanji_hd_box((unsigned char)LABELS[e->def].text[0], bx) == 1) {
+                if (G.base - bx[3] * G.sy < 0) G.base = bx[3] * G.sy;
+                if (G.base - bx[1] * G.sy > h) G.base = h + bx[1] * G.sy;
+                /* as near its figures as the game's (the HD sign is smaller: centred, it stood off) */
+                float hw = (bx[2] - bx[0]) * G.sy * G.w;
+                if (hw < W) G.dx += (W - hw) * 0.5f;
+            }
+            break;
+        }
+    else if (LABELS[e->def].row)   /* in the font of the figures beside it */
         for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
             const GFont *rf = q->f;
             if (q->kind != 2 || q->def != LABELS[e->def].row - 1 || !rf || rf->em[0] <= 0) continue;

@@ -187,21 +187,36 @@ int hook_f_ov2_800B95D0(Ctx *c) {
     return 1;
 }
 
-/* Battle camera clamp (overlay func 800B96F4, replaced on the wide top-down battle map): the camera
- * stays inside the map. Its x limit is (view x + 160) / 3 + 160, made for the tilted view (beyond
- * the map edge it shows the sky and the map's side); top-down, nothing is drawn there, so the wide
- * picture would show leftovers: the limit becomes 160 + E, the wide picture's half width. The z part
- * is the original. The tilted view keeps the original. */
+/* Battle camera clamp (overlay func 800B96F4, replaced on the wide battle map): the camera stays
+ * inside the map. Its x limit is (view x + 160) / 3 + 160, view x being the left of the screen
+ * projected on the map (0x800A6748, from the view rectangle by main func 80029918).
+ * Tilted view: beyond the map edge it shows the sky and the map's side. With the wide view rectangle
+ * that projection reaches further out (-323 for -243), so the camera went ~27 units closer to the
+ * edge than at 4:3: the battle opened with the map edge pushed in and a sky corner under the panel,
+ * until the cursor moved the camera back. The limit is taken from the 4:3 rectangle projected the
+ * same way: the camera stops where it did, the wide sides show what lies beyond.
+ * Top-down: nothing is drawn beyond the map, so the wide picture would show leftovers: the limit
+ * becomes 160 + E, the wide picture's half width. The z part is the original in both. */
 int hook_f_ov2_800B96F4(Ctx *c) {
-    (void)c;
-    if (!s_map_wide || rd32(OVL_ID_ADDR) != 6 || !s_clip_wide || s_vb - s_flat_seen > 3) return 0;
+    if (!s_map_wide || rd32(OVL_ID_ADDR) != 6 || !s_clip_wide) return 0;
     s32 vy = (s16)rd16(RAM_VIEW_RECT + 8 + 2), vh = (s16)rd16(RAM_VIEW_RECT + 8 + 6);   /* 0x800A6748 */
     s32 b0 = (s32)rd32(0x800A67B0);
     s32 zmin = (0x78 - (vy + 0x78) / 2) << 8;
     if (b0 < zmin) { b0 = zmin; wr32(0x800A67B0, (u32)b0); }
     s32 zmax = (0x42F - (vy + vh)) << 8;
     if (zmax < b0) wr32(0x800A67B0, (u32)zmax);
-    s32 xmin = (160 + s_clip_wide) << 8, xmax = 0x41F00 - xmin;
+    s32 xmin;
+    if (s_vb - s_flat_seen <= 3) xmin = (160 + s_clip_wide) << 8;
+    else {
+        u32 sp0 = c->r[29], sp = sp0 - 0x28, ra = c->r[31];
+        wr16(sp + 0x10, (u16)(s16)-160); wr16(sp + 0x12, rd16(RAM_VIEW_RECT + 2));
+        wr16(sp + 0x14, 320); wr16(sp + 0x16, rd16(RAM_VIEW_RECT + 6));
+        c->r[29] = sp; c->r[4] = sp + 0x10; c->r[5] = sp + 0x18; c->r[6] = 0x480;
+        f_main_80029918(c);
+        c->r[29] = sp0; c->r[31] = ra;
+        xmin = (((s32)(s16)rd16(sp + 0x18) + 0xA0) / 3 + 0xA0) << 8;
+    }
+    s32 xmax = 0x41F00 - xmin;
     s32 ac = (s32)rd32(0x800A67AC);
     if (ac < xmin) { ac = xmin; wr32(0x800A67AC, (u32)ac); }
     if (xmax < ac) wr32(0x800A67AC, (u32)xmax);

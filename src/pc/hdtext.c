@@ -817,6 +817,9 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
  * pen origin and advance returned there (cell pixels), for laying a line out with the HD font's
  * advances; else the letter fills the game's letter */
 typedef struct { float ox, adv; int gl, gr; } Lay;   /* gl, gr: the game's ink columns */
+/* a row's characters set as one (fit_row): on = size x sy, width x sx, all moved dy HD px; each draw
+ * leaves its ink box and the room its outline / shadow takes (HD px) */
+static struct { int on; float sx, sy; int dy, x0, x1, y0, y1, padL, padR, padT, padB; } s_fit;
 static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u8 *out, int ostride, Lay *lay) {
     u = latin(u);
     Rules R;
@@ -877,14 +880,21 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
     /* a character drawn in its cell (no line layout) stays whole inside it, its outline / shadow too:
      * the game draws each cell as its own sprite, so ink past the cell's side is cut off (the damage
-     * figures' lean took the top left of a 7 past its cell) */
-    int padL = 0, padR = 0;
+     * figures' lean took the top left of a 7 past its cell, their round figures' tops and bottoms the
+     * outline). A row of figures is fitted as one (fit_row: one size, width and baseline for all) */
+    int padL = 0, padR = 0, padT = 0, padB = 0;
     for (int c = 1; c < 16; c++) {
         if (!R.cnt[c]) continue;
-        if (R.kind[c] == 3) { if (padL < K) padL = K; if (padR < K) padR = K; }
-        if ((R.kind[c] == 2 || R.kind[c] == 4) && R.kdx[c] > 0 && padR < R.kdx[c] * K) padR = R.kdx[c] * K;
-        if ((R.kind[c] == 2 || R.kind[c] == 4) && R.kdx[c] < 0 && padL < -R.kdx[c] * K) padL = -R.kdx[c] * K;
+        if (R.kind[c] == 3) { if (padL < K) padL = K; if (padR < K) padR = K; if (padT < K) padT = K; if (padB < K) padB = K; }
+        if (R.kind[c] == 2 || R.kind[c] == 4) {
+            if (R.kdx[c] > 0 && padR < R.kdx[c] * K) padR = R.kdx[c] * K;
+            if (R.kdx[c] < 0 && padL < -R.kdx[c] * K) padL = -R.kdx[c] * K;
+            if (R.kdy[c] > 0 && padB < R.kdy[c] * K) padB = R.kdy[c] * K;
+            if (R.kdy[c] < 0 && padT < -R.kdy[c] * K) padT = -R.kdy[c] * K;
+        }
     }
+    int fit = s_fit.on && !lay && t == 0;
+    if (fit) { em *= s_fit.sy; wfac *= s_fit.sx; }
     for (int pass = 0; pass < 2; pass++) {
         if (pass) { free(cov); cov = (u8 *)malloc((size_t)PW * PH); }
         memset(cov, 0, (size_t)PW * PH);
@@ -907,18 +917,26 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
             cov = morph(cov, PW, PH, (int)lrintf(rx * K), (int)lrintf(ry * K));
         }
         if (lay || t != 0) break;
-        int x0 = PW, x1 = -1;
-        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) if (cov[(size_t)Y * PW + X] >= 128) { if (X < x0) x0 = X; if (X > x1) x1 = X; }
+        int x0 = PW, x1 = -1, y0 = PH, y1 = -1;
+        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) if (cov[(size_t)Y * PW + X] >= 128) {
+            if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
+        }
         if (x1 < x0) break;
+        if (s_fit.on) {   /* (measured for fit_row) */
+            s_fit.x0 = x0; s_fit.x1 = x1; s_fit.y0 = y0; s_fit.y1 = y1;
+            s_fit.padL = padL; s_fit.padR = padR; s_fit.padT = padT; s_fit.padB = padB;
+        }
         int need = x1 - x0 + 1, room = PW - padL - padR;
-        if (need > room && room > 0 && pass == 0) { wfac *= (float)room / need; continue; }   /* narrowed to fit */
+        if (!fit && need > room && room > 0 && pass == 0) { wfac *= (float)room / need; continue; }   /* narrowed to fit */
         int sh = x0 < padL ? padL - x0 : x1 > PW - 1 - padR ? PW - 1 - padR - x1 : 0;
-        if (sh) {   /* moved in */
-            for (int Y = 0; Y < PH; Y++) {
-                u8 *row = cov + (size_t)Y * PW;
-                if (sh > 0) { memmove(row + sh, row, (size_t)(PW - sh)); memset(row, 0, (size_t)sh); }
-                else { memmove(row, row - sh, (size_t)(PW + sh)); memset(row + PW + sh, 0, (size_t)-sh); }
+        int dv = fit ? s_fit.dy : 0;   /* (a row: its one baseline, moved as one) */
+        if (sh || dv) {   /* moved in */
+            u8 *m = (u8 *)calloc((size_t)PW * PH, 1);
+            for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+                int xs = X - sh, ys = Y - dv;
+                if (xs >= 0 && ys >= 0 && xs < PW && ys < PH) m[(size_t)Y * PW + X] = cov[(size_t)ys * PW + xs];
             }
+            free(cov); cov = m;
         }
         break;
     }
@@ -1427,6 +1445,39 @@ static int ent_make(Ent *e) {
         for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) px[(size_t)Y * PW + X] = e->src[(Y / K) * e->sw + X / K];
     static u8 idx[16 * 24];
     u8 *tmp = (u8 *)malloc((size_t)(cw ? cw : 1) * K * (ch ? ch : 1) * K);
+    if (e->kind == 2) {
+        /* a row of figures set as one: every figure at one size and width, on one baseline, the
+         * biggest whole in its cell with its outline (each fitted to its cell alone, the wide ones
+         * came out narrower than the rest). Measured at the font's size: the size from the row's
+         * height; measured again: the width from its widest figure, the baseline moved in as one */
+        memset(&s_fit, 0, sizeof s_fit);
+        s_fit.on = 1; s_fit.sx = s_fit.sy = 1;
+        for (int step = 0; step < 3; step++) {
+            int Y0 = 1 << 30, Y1 = -1, pT = 0, pB = 0; float sx = 1;
+            for (int k = 0; k < n; k++) {
+                int cx, cy; unsigned u;
+                cell_pos(e, k, &cx, &cy, &u);
+                if (cx + cw > e->sw || cy + ch > e->sh || u <= ' ') continue;
+                cell_of(e, cx, cy, cw, ch, idx);
+                memset(tmp, 0, (size_t)cw * K * ch * K);
+                s_fit.x1 = -1;
+                if (!cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, NULL) || s_fit.x1 < 0 || !glyph_matches(idx, cw, ch, tmp, cw * K, K)) continue;
+                if (s_fit.y0 < Y0) Y0 = s_fit.y0;
+                if (s_fit.y1 > Y1) Y1 = s_fit.y1;
+                pT = s_fit.padT; pB = s_fit.padB;
+                int need = s_fit.x1 - s_fit.x0 + 1, room = cw * K - s_fit.padL - s_fit.padR;
+                if (need > room && room > 0 && (float)room / need < sx) sx = (float)room / need;
+            }
+            if (Y1 < 0) break;
+            int roomy = ch * K - pT - pB, needy = Y1 - Y0 + 1;
+            if (step < 2) {   /* (twice: the strokes' weight does not scale with the size) */
+                if (needy > roomy && roomy > 0) s_fit.sy *= (float)roomy / needy;
+                continue;
+            }
+            s_fit.sx = sx;
+            s_fit.dy = Y0 < pT ? pT - Y0 : Y1 > ch * K - 1 - pB ? ch * K - 1 - pB - Y1 : 0;
+        }
+    }
     for (int k = 0; k < n; k++) {
         int cx, cy; unsigned u;
         cell_pos(e, k, &cx, &cy, &u);
@@ -1451,6 +1502,7 @@ static int ent_make(Ent *e) {
         for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);
         done++;
     }
+    s_fit.on = 0;
     free(tmp);
     if (TRACE && e->kind != 3) rt_log("[ht] %s %d,%d %dx%d: %d characters redrawn (%.1f ms, vblank %u)", e->kind == 0 ? "glyph" : e->kind == 1 ? "font sheet" : "font row",
                                       e->sx, e->sy, e->sw, e->sh, done, now_ms() - t0, g_vblank_count);

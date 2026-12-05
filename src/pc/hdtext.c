@@ -1610,6 +1610,58 @@ static int glyph_matches(const u8 *idx, int cw, int ch, const u8 *hd, int hs, in
  * in the game's texels and in the HD pixels. Logged when the HD ink reaches a side of the cell the
  * game's leaves clear (cut off), or its height / width is a pixel or more off the game's */
 static int s_aud_n, s_aud_bad;
+/* the counters of a mask (ink = 1): its holes, the parts of the rest no side touches, of minarea or
+ * more; their area added up in *area */
+static int mask_holes(const u8 *ink, int W, int H, int minarea, int *area) {
+    u8 *seen = (u8 *)calloc((size_t)W * H, 1);
+    int *q = (int *)malloc(sizeof(int) * (size_t)W * H), n = 0;
+    *area = 0;
+    for (int s = 0; s < W * H; s++) {
+        if (ink[s] || seen[s]) continue;
+        int qh = 0, qt = 0, edge = 0;
+        q[qt++] = s; seen[s] = 1;
+        while (qh < qt) {
+            int v = q[qh++], x = v % W, y = v / W;
+            if (x == 0 || y == 0 || x == W - 1 || y == H - 1) edge = 1;
+            const int nb[4] = { x > 0 ? v - 1 : -1, x < W - 1 ? v + 1 : -1, y > 0 ? v - W : -1, y < H - 1 ? v + W : -1 };
+            for (int d = 0; d < 4; d++) if (nb[d] >= 0 && !ink[nb[d]] && !seen[nb[d]]) { seen[nb[d]] = 1; q[qt++] = nb[d]; }
+        }
+        if (!edge && qt >= minarea) { n++; *area += qt; }
+    }
+    free(seen); free(q);
+    return n;
+}
+/* the game's character and the HD one: their counters (the holes of their letters' strokes, the
+ * outline / shadow not counted). A counter the HD letter closes, or makes much smaller, is lost
+ * (the damage figures narrowed to fit closed the 0, 4, 6, 8, 9: the cut check passed them) */
+static void audit_counters(const Ent *e, int cx, int cy, int cw, int ch, int K, int *gn, int *hn, float *ga, float *ha) {
+    int W = cw, h = ch, PW = cw * K, PH = ch * K, EW = e->sw * K;
+    u8 *idx = (u8 *)calloc((size_t)W * h, 1), *bg = (u8 *)calloc((size_t)W * h, 1);
+    Rules R; int ok;
+    if (e->kind == 3) {
+        label_split(e, idx, bg);
+        int save = s_ixs; s_ixs = W; ok = cell_rules(e->f, idx, W, h, &R); s_ixs = save;
+    } else {
+        static u8 c24[16 * 24];
+        cell_of(e, cx, cy, cw, ch, c24);
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) idx[j * W + i] = c24[j * 24 + i];
+        ok = cell_rules(e->f, c24, W, h, &R);
+    }
+    *gn = *hn = 0; *ga = *ha = 0;
+    if (ok && !(e->kind == 3 && LABELS[e->def].plaque)) {   /* (on a patterned plate the letters cannot be told from it) */
+        int inkc[16];
+        for (int c = 0; c < 16; c++) inkc[c] = c && R.cnt[c] && R.kind[c] <= 1;
+        u8 *gm = (u8 *)malloc((size_t)W * h), *hm = (u8 *)malloc((size_t)PW * PH);
+        for (int k = 0; k < W * h; k++) gm[k] = (u8)inkc[idx[k]];
+        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) hm[(size_t)Y * PW + X] = (u8)inkc[e->px[(size_t)(cy * K + Y) * EW + cx * K + X] & 15];
+        int a1, a2;
+        *gn = mask_holes(gm, W, h, 2, &a1);   /* (a 1-pixel gap in a pixel letter is no counter the HD font has to keep) */
+        *hn = mask_holes(hm, PW, PH, K * K / 4, &a2);
+        *ga = (float)a1; *ha = (float)a2 / (K * K);
+        free(gm); free(hm);
+    }
+    free(idx); free(bg);
+}
 static void audit_cell(const Ent *e, int cx, int cy, int cw, int ch, const char *what, int K, int lost, int ring) {
     int PW = e->sw * K;
     int gy0 = 99, gy1 = -1, gx0 = 99, gx1 = -1, hy0 = 1 << 30, hy1 = -1, hx0 = 1 << 30, hx1 = -1;
@@ -1627,7 +1679,10 @@ static void audit_cell(const Ent *e, int cx, int cy, int cw, int ch, const char 
     int cut = dl * 4 >= K && lost >= K, rcut = dr * 4 >= K && ring >= K, box = e->kind == 3 ? s_aud_box : 0;
     /* (sizes: labels and rows of figures only; the fonts' letters are set at the HD font's own size) */
     int tall = (e->kind >= 2) && fabsf(hh - gh) >= 1.0f, wide = e->kind == 3 && fabsf(hw - gw) >= 1.5f;
-    if (!cut && !rcut && !box && !tall && !wide) return;
+    int gn, hn; float ga, ha;
+    audit_counters(e, cx, cy, cw, ch, K, &gn, &hn, &ga, &ha);
+    int closed = hn < gn, small = !closed && gn && ga >= 3 && ha < ga * 0.35f;
+    if (!cut && !rcut && !box && !tall && !wide && !closed && !small) return;
     s_aud_bad++;
     char t[256]; int n = 0;
     if (cut) n += snprintf(t + n, sizeof t - n, " | INK CUT OFF up to %.2f px deep (%.1f px in all)", (float)dl / K, (float)lost / (K * K));
@@ -1636,6 +1691,8 @@ static void audit_cell(const Ent *e, int cx, int cy, int cw, int ch, const char 
     if (box) n += snprintf(t + n, sizeof t - n, " | OUTLINE KEPT AS A BOX (colour %d)", box);
     if (tall) n += snprintf(t + n, sizeof t - n, " | HEIGHT %.1f -> %.1f", gh, hh);
     if (wide) n += snprintf(t + n, sizeof t - n, " | WIDTH %.1f -> %.1f", gw, hw);
+    if (closed) n += snprintf(t + n, sizeof t - n, " | COUNTER CLOSED (%d in the game's, %d in the HD)", gn, hn);
+    if (small) n += snprintf(t + n, sizeof t - n, " | COUNTERS SMALLER (%.1f px in the game's, %.1f in the HD)", ga, ha);
     rt_log("[audit] %s%s", what, t);
 }
 static void audit_ent(const Ent *e, const int *lost, const int *ring) {

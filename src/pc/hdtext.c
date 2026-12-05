@@ -685,14 +685,16 @@ static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
             }
             if (n > bn) { bn = n; best = d; }
         }
-        if (best >= 0 && bn * 10 >= r->cnt[c] * 8) { r->kind[c] = 2; r->kdx[c] = GD[best][0]; r->kdy[c] = GD[best][1]; }
+        /* (a shadow runs along a side: a colour on a few pixels only, the light tips on top of a
+         * name font's stems, "r" with two, is not one: drawn as one it put a bar down the stem) */
+        if (best >= 0 && bn * 10 >= r->cnt[c] * 8 && r->cnt[c] * 3 >= r->cnt[r->interior]) { r->kind[c] = 2; r->kdx[c] = GD[best][0]; r->kdy[c] = GD[best][1]; }
     }
     cell_fill(idx, W, h, &r->interior, r->kind, r->fill);
     for (int c = 1; c < 16; c++) r->nfill += r->fill[c] && r->cnt[c];
     for (int j = 0; j < h && j < 16; j++) {   /* the fill colour of each row: its commonest fill colour */
         int rc[16] = {0}, m = 0;
         for (int i = 0; i < W; i++) { int c = IX(j, i); if (c && r->fill[c]) rc[c]++; }
-        for (int c = 1; c < 16; c++) if (rc[c] > rc[m]) m = c;
+        for (int c = 1; c < 16; c++) if (rc[c] > rc[m] || (rc[c] && rc[c] == rc[m] && c == r->interior)) m = c;   /* (a tie: the fill's own) */
         r->rowc[j] = m;
     }
     for (int j = 0; j < h && j < 16; j++) if (!r->rowc[j]) {   /* rows without any: the nearest row's */

@@ -828,7 +828,7 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
 /* BRIG_HD_AUDIT: the last character / label drawn, drawn again on a canvas P cells bigger each way:
  * the HD pixels its cell cuts off (s_aud_lost), and those of its own ink inside the room its outline /
  * shadow needs at the cell's sides (s_aud_ring: there the outline is cut off) */
-static int s_aud_lost, s_aud_ring, s_aud_dlost, s_aud_dring;   /* (d: the deepest, HD px) */
+static int s_aud_lost, s_aud_ring, s_aud_dlost, s_aud_dring, s_aud_side;   /* (d: the deepest, HD px; side: 1 L 2 R 4 T 8 B) */
 #define AUD_P 3
 static void rules_pads(const Rules *R, int K, int pad[4]) {   /* left, right, top, bottom (HD px) */
     pad[0] = pad[1] = pad[2] = pad[3] = 0;
@@ -845,7 +845,7 @@ static void rules_pads(const Rules *R, int K, int pad[4]) {   /* left, right, to
 static void audit_loss(const u8 *big, int PW, int PH, int K, const Rules *R) {
     int P = AUD_P * K, BW = PW + 2 * P, BH = PH + 2 * P, pad[4];
     rules_pads(R, K, pad);
-    s_aud_lost = s_aud_ring = s_aud_dlost = s_aud_dring = 0;
+    s_aud_lost = s_aud_ring = s_aud_dlost = s_aud_dring = s_aud_side = 0;
     for (int Y = 0; Y < BH; Y++) for (int X = 0; X < BW; X++) {
         if (big[(size_t)Y * BW + X] < 128) continue;
         int x = X - P, y = Y - P;
@@ -859,6 +859,7 @@ static void audit_loss(const u8 *big, int PW, int PH, int K, const Rules *R) {
             if (x >= PW - pad[1] && x - (PW - pad[1]) + 1 > d) d = x - (PW - pad[1]) + 1;
             if (y < pad[2] && pad[2] - y > d) d = pad[2] - y;
             if (y >= PH - pad[3] && y - (PH - pad[3]) + 1 > d) d = y - (PH - pad[3]) + 1;
+            if (d * 4 >= K) s_aud_side |= (x < pad[0]) | (x >= PW - pad[1]) << 1 | (y < pad[2]) << 2 | (y >= PH - pad[3]) << 3;
             if (d) { s_aud_ring++; if (d > s_aud_dring) s_aud_dring = d; }
         }
     }
@@ -946,11 +947,15 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     int fit = s_fit.on && !lay && t == 0;
     if (fit) { em *= s_fit.sy; wfac *= s_fit.sx; }
     int arx = 0, ary = 0, ash = 0, adv = 0;   /* (the final draw's thickening and move, for the audit) */
+    /* a character drawn in its cell is drawn on a canvas MP cells bigger each way: measured whole (not
+     * as its cell cuts it: a row fitted to the cut figures still lost the outline of a 2, 3, 5, 7), then
+     * moved in and cut to its cell */
+    enum { MP = 3 };
+    int incell = !lay && t == 0, CW = incell ? W + 2 * MP : W, CH = incell ? h + 2 * MP : h, CPW = CW * K, CPH = CH * K, M = incell ? MP * K : 0;
     for (int pass = 0; pass < 2; pass++) {
-        if (pass) { free(cov); cov = (u8 *)malloc((size_t)PW * PH); }
-        memset(cov, 0, (size_t)PW * PH);
-        kanji_hd_set_slant(lean, base - 0.36f * em);   /* (about the letters' middle: their centre stays) */
-        int drew = kanji_hd_draw(u, K, W, h, cx, base, em, wfac, 1e9f, light, cov);
+        free(cov); cov = (u8 *)calloc((size_t)CPW * CPH, 1);
+        kanji_hd_set_slant(lean, base + (incell ? MP : 0) - 0.36f * em);   /* (about the letters' middle: their centre stays) */
+        int drew = kanji_hd_draw(u, K, CW, CH, cx + (incell ? MP : 0), base + (incell ? MP : 0), em, wfac, 1e9f, light, cov);
         kanji_hd_set_slant(0, 0);
         if (!drew) { free(cov); return 0; }
         if (t == 0) {
@@ -966,31 +971,32 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
             if (wantb > want) wantb = want;
             float ry = (wantb - stem) * 0.5f, rx = (want - stem * wfac) * 0.5f;
             arx = (int)lrintf(rx * K); ary = (int)lrintf(ry * K);
-            cov = morph(cov, PW, PH, arx, ary);
+            cov = morph(cov, CPW, CPH, arx, ary);
         }
-        if (lay || t != 0) break;
-        int x0 = PW, x1 = -1, y0 = PH, y1 = -1;
-        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) if (cov[(size_t)Y * PW + X] >= 128) {
-            if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
+        if (!incell) break;
+        int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);   /* (cell pixels: may lie outside it) */
+        for (int Y = 0; Y < CPH; Y++) for (int X = 0; X < CPW; X++) if (cov[(size_t)Y * CPW + X] >= 128) {
+            int x = X - M, y = Y - M;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
         }
-        if (x1 < x0) break;
-        if (s_fit.on) {   /* (measured for fit_row) */
-            s_fit.x0 = x0; s_fit.x1 = x1; s_fit.y0 = y0; s_fit.y1 = y1;
-            s_fit.padL = padL; s_fit.padR = padR; s_fit.padT = padT; s_fit.padB = padB;
-        }
-        int need = x1 - x0 + 1, room = PW - padL - padR;
-        if (!fit && need > room && room > 0 && pass == 0) { wfac *= (float)room / need; continue; }   /* narrowed to fit */
-        int sh = x0 < padL ? padL - x0 : x1 > PW - 1 - padR ? PW - 1 - padR - x1 : 0;
-        int dv = fit ? s_fit.dy : 0;   /* (a row: its one baseline, moved as one) */
-        ash = sh; adv = dv;
-        if (sh || dv) {   /* moved in */
-            u8 *m = (u8 *)calloc((size_t)PW * PH, 1);
-            for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
-                int xs = X - sh, ys = Y - dv;
-                if (xs >= 0 && ys >= 0 && xs < PW && ys < PH) m[(size_t)Y * PW + X] = cov[(size_t)ys * PW + xs];
+        int sh = 0, dv = 0;
+        if (x1 >= x0) {
+            if (s_fit.on) {   /* (measured for fit_row) */
+                s_fit.x0 = x0; s_fit.x1 = x1; s_fit.y0 = y0; s_fit.y1 = y1;
+                s_fit.padL = padL; s_fit.padR = padR; s_fit.padT = padT; s_fit.padB = padB;
             }
-            free(cov); cov = m;
+            int need = x1 - x0 + 1, room = PW - padL - padR;
+            if (!fit && need > room && room > 0 && pass == 0) { wfac *= (float)room / need; continue; }   /* narrowed to fit */
+            sh = x0 < padL ? padL - x0 : x1 > PW - 1 - padR ? PW - 1 - padR - x1 : 0;
+            dv = fit ? s_fit.dy : 0;   /* (a row: its one baseline, moved as one) */
         }
+        ash = sh; adv = dv;
+        u8 *m = (u8 *)calloc((size_t)PW * PH, 1);   /* moved in, cut to the cell */
+        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+            int xs = X - sh + M, ys = Y - dv + M;
+            if (xs >= 0 && ys >= 0 && xs < CPW && ys < CPH) m[(size_t)Y * PW + X] = cov[(size_t)ys * CPW + xs];
+        }
+        free(cov); cov = m;
         break;
     }
     if (AUDIT) {
@@ -1100,10 +1106,20 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     float base = (float)(b[3] + 1) + uy0 * sy;
     float stroke = f->stroke, slant = f->slant;
     if (G && G->sy > 0) { sy = G->sy; base = G->base; stroke = G->stroke; slant = G->slant; }
+    else if (stroke > 0 && !plain) {   /* the weight added below, inside the game's ink height too (it grew into the outline rows) */
+        float r = (stroke - hd_stem(sy, stroke < 1.5f)) * 0.5f;
+        if (r > 0.5f) r = 0.5f;
+        if (r > 0 && ink_h > 4 * r) { sy = (ink_h - 2 * r) / (uy1 - uy0); base = (float)(b[3] + 1) - r + uy0 * sy; }
+    }
     int PW = W * K, PH = h * K, light = !plain && stroke > 0 && stroke < 1.5f, drawn = 0;
-    u8 *cov = (u8 *)calloc((size_t)PW * PH, 1);
-    int AP = AUD_P, ABW = (W + 2 * AP) * K, ABH = (h + 2 * AP) * K;
-    u8 *big = AUDIT ? (u8 *)calloc((size_t)ABW * ABH, 1) : NULL;
+    /* drawn on a canvas AP cells bigger each way, measured whole after its weight, then cut to the
+     * picture: the label's first and last letters stay inside its outline / shadow (laid over the
+     * game's ink columns and made bolder, the round sides of "Decide", "OK", "Mp." went into it) */
+    int AP = AUD_P, ABW = (W + 2 * AP) * K, ABH = (h + 2 * AP) * K, M = AP * K, pad[4];
+    rules_pads(&R, K, pad);
+    int rad = stroke > 0 && !plain ? (int)floorf((stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f) : 0;
+    if (rad > K / 2) rad = K / 2;
+    u8 *big = (u8 *)calloc((size_t)ABW * ABH, 1);
     for (int p = 0; p < np; p++) {
         Run r;
         if (!run_measure(part[p], plen[p], &r)) continue;
@@ -1114,27 +1130,48 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
         }
         if (sx < sy * 0.6f) sx = sy * 0.6f;
         if (sx > sy * 1.6f) sx = sy * 1.6f;
-        float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx) * 0.5f + (G ? G->dx : 0);   /* centred if the width was clamped */
-        for (int k = 0; k < r.n; k++) {
-            if (!r.has[k]) continue;
-            float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx;
-            kanji_hd_set_slant(slant, base - 0.36f * sy);
-            int dr = kanji_hd_draw_max((unsigned char)part[p][k], K, W, h, cx, base, sy, sx / sy, 1e9f, light, cov);
-            if (big) {
+        /* the room: the outline's inner edge on the label's outer sides (between parts, their gap) */
+        int lo = p == 0 ? pad[0] : -M, hi = p == np - 1 ? PW - 1 - pad[1] : PW - 1 + M;
+        u8 *pc = NULL; int sh = 0;
+        for (int it = 0; it < 6; it++) {
+            float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx) * 0.5f + (G ? G->dx : 0);   /* centred if the width was clamped */
+            free(pc); pc = (u8 *)calloc((size_t)ABW * ABH, 1);
+            int dr = 0;
+            for (int k = 0; k < r.n; k++) {
+                if (!r.has[k]) continue;
+                float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx;
                 kanji_hd_set_slant(slant, base + AP - 0.36f * sy);
-                kanji_hd_draw_max((unsigned char)part[p][k], K, W + 2 * AP, h + 2 * AP, cx + AP, base + AP, sy, sx / sy, 1e9f, light, big);
+                dr |= kanji_hd_draw_max((unsigned char)part[p][k], K, W + 2 * AP, h + 2 * AP, cx + AP, base + AP, sy, sx / sy, 1e9f, light, pc);
+                kanji_hd_set_slant(0, 0);
             }
-            kanji_hd_set_slant(0, 0);
-            if (dr) drawn = 1;
+            if (!dr) break;
+            drawn = 1;
+            pc = embolden(pc, ABW, ABH, rad);
+            int x0p = 1 << 30, x1p = -(1 << 30);
+            for (int Y = 0; Y < ABH; Y++) for (int X = 0; X < ABW; X++) if (pc[(size_t)Y * ABW + X] >= 128) {
+                if (X - M < x0p) x0p = X - M;
+                if (X - M > x1p) x1p = X - M;
+            }
+            if (x1p < x0p) break;
+            int need = x1p - x0p + 1, room = hi - lo + 1;
+            /* narrowed till it fits (the weight added does not narrow with it) */
+            if (need > room && room > 2 * rad && it < 5) { sx *= (float)(room - 2 * rad) / (need - 2 * rad) * 0.995f; continue; }
+            sh = x0p < lo ? lo - x0p : x1p > hi ? hi - x1p : 0;
+            break;
         }
+        if (pc) for (int Y = 0; Y < ABH; Y++) for (int X = 0; X < ABW; X++) {   /* moved in, laid on the others */
+            int xs = X - sh;
+            if (xs < 0 || xs >= ABW) continue;
+            u8 v = pc[(size_t)Y * ABW + xs];
+            if (v > big[(size_t)Y * ABW + X]) big[(size_t)Y * ABW + X] = v;
+        }
+        free(pc);
     }
-    if (!drawn) { free(cov); free(big); return 0; }
-    if (stroke > 0 && !plain) {
-        int rad = (int)floorf((stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f);
-        cov = embolden(cov, PW, PH, rad > K / 2 ? K / 2 : rad);
-        if (big) big = embolden(big, ABW, ABH, rad > K / 2 ? K / 2 : rad);
-    }
-    if (big) { audit_loss(big, PW, PH, K, &R); free(big); }
+    if (!drawn) { free(big); return 0; }
+    if (AUDIT) audit_loss(big, PW, PH, K, &R);
+    u8 *cov = (u8 *)malloc((size_t)PW * PH);
+    for (int Y = 0; Y < PH; Y++) memcpy(cov + (size_t)Y * PW, big + (size_t)(Y + M) * ABW + M, (size_t)PW);
+    free(big);
     cell_paint(&R, cov, PW, PH, K, out, ostride, 1);
     free(cov);
     return 1;
@@ -1400,7 +1437,7 @@ static void label_debug(const Ent *e, const u8 *px, int K) {   /* BRIG_HD_LABELD
  * game's pixel labels are (each fitted to its own ink, "Agl." with its descender came out smaller than
  * "Str.", a label with a heavier pixel or two bolder) */
 static void label_group(const Ent *e, LGroup *G) {
-    float bs[64], tp[64], iw[64], rw[64], ws[64], st[64], sl[64]; int nb = 0, nt = 0, nw = 0, ns = 0, nsl = 0, desc_any = 0;
+    float bs[64], tp[64], iw[64], rw[64], ws[64], st[64], sl[64], ytop = 0, ybot = 0; int nb = 0, nt = 0, nw = 0, ns = 0, nsl = 0, desc_any = 0;
     memset(G, 0, sizeof *G);
     for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
         if (q->kind != 3 || LABELS[q->def].y != LABELS[e->def].y || LABELS[q->def].h != LABELS[e->def].h ||
@@ -1420,7 +1457,8 @@ static void label_group(const Ent *e, LGroup *G) {
         Run r;
         if (!run_measure(one, n, &r)) continue;
         tp[nt++] = (float)R.b[1];
-        if (!strpbrk(one, "gjpqy")) bs[nb++] = (float)(R.b[3] + 1);
+        if (r.y1 > ytop) ytop = r.y1;   /* (the row's tallest letter, em units above the baseline) */
+        if (!strpbrk(one, "gjpqy")) { bs[nb++] = (float)(R.b[3] + 1); if (r.y0 < ybot) ybot = r.y0; }   /* (round letters dip below it) */
         else desc_any = 1;
         if (!strchr(LABELS[q->def].text, '|')) { iw[nw] = (float)(R.b[2] - R.b[0] + 1); rw[nw++] = r.x1 - r.x0; }
         if (q->f->stroke > 0) st[ns++] = q->f->stroke;
@@ -1433,6 +1471,11 @@ static void label_group(const Ent *e, LGroup *G) {
     float top = medianf(tp, nt);
     G->sy = (G->base - top) / cap;
     if (G->sy <= 0) { G->sy = 0; return; }
+    /* the tallest letters no higher than the game's: its ascenders and round letters stand as tall as
+     * its capitals, the HD font's 'd', 'f', 'l' and 'O' rise above them (sized by the capitals alone,
+     * they ran into the outline row: "Decide", "Profile", "Back" lost their outline on top) */
+    if (ytop - ybot > 0 && G->sy > (G->base - top) / (ytop - ybot)) G->sy = (G->base - top) / (ytop - ybot);
+    G->base += ybot * G->sy;   /* (and the round letters' dip below the baseline above the game's last row) */
     if (desc_any) {   /* the HD descenders ('g' of "Agl.") whole above the cell's last row (its outline) */
         float asc, desc;
         kanji_hd_vext(&asc, &desc, 0);
@@ -1441,6 +1484,16 @@ static void label_group(const Ent *e, LGroup *G) {
     }
     G->stroke = ns ? medianf(st, ns) : 0;
     G->slant = nsl ? medianf(sl, nsl) : 0;   /* (label_slant: the UI sheet's labels stand upright) */
+    {   /* the weight label_draw adds, inside that height too (the letters made bolder grew into the
+         * outline rows: "Str.", "Ranking" on top, "Hp.", "Exp." below) */
+        int light = !LABELS[e->def].plaque && G->stroke > 0 && G->stroke < 1.5f;
+        float r = G->stroke > 0 && !LABELS[e->def].plaque ? (G->stroke - hd_stem(G->sy, light)) * 0.5f : 0;
+        if (r > 0.5f) r = 0.5f;
+        float hi = ytop > cap ? ytop : cap, lo = ybot;
+        if (desc_any) { float asc, desc; kanji_hd_vext(&asc, &desc, 0); if (desc < lo) lo = desc; }
+        float t0 = G->base - hi * G->sy, span = (hi - lo) * G->sy;
+        if (r > 0 && span > 4 * r) { G->sy *= (span - 2 * r) / span; G->base = t0 + r + hi * G->sy; }
+    }
     for (int k = 0; k < nw; k++) ws[k] = (iw[k] - G->slant * (G->base - top)) / rw[k];   /* (upright width: less the lean over the letters' height) */
     G->w = medianf(ws, nw) / G->sy;
 }
@@ -1547,7 +1600,7 @@ static void audit_cell(const Ent *e, int cx, int cy, int cw, int ch, const char 
     s_aud_n++;
     float gh = (float)(gy1 - gy0 + 1), hh = (float)(hy1 - hy0 + 1) / K, gw = (float)(gx1 - gx0 + 1), hw = (float)(hx1 - hx0 + 1) / K;
     /* cut: a quarter pixel deep or more (less is the edge of a round letter's antialiasing) */
-    int dl = lost >> 16, dr = ring >> 16; lost &= 0xFFFF; ring &= 0xFFFF;
+    int dl = lost >> 16, dr = (ring >> 16) & 0xFF, side = ring >> 24; lost &= 0xFFFF; ring &= 0xFFFF;
     int cut = dl * 4 >= K && lost >= K, rcut = dr * 4 >= K && ring >= K, box = e->kind == 3 ? s_aud_box : 0;
     /* (sizes: labels and rows of figures only; the fonts' letters are set at the HD font's own size) */
     int tall = (e->kind >= 2) && fabsf(hh - gh) >= 1.0f, wide = e->kind == 3 && fabsf(hw - gw) >= 1.5f;
@@ -1555,7 +1608,8 @@ static void audit_cell(const Ent *e, int cx, int cy, int cw, int ch, const char 
     s_aud_bad++;
     char t[256]; int n = 0;
     if (cut) n += snprintf(t + n, sizeof t - n, " | INK CUT OFF up to %.2f px deep (%.1f px in all)", (float)dl / K, (float)lost / (K * K));
-    if (rcut) n += snprintf(t + n, sizeof t - n, " | OUTLINE/SHADOW CUT up to %.2f px deep (%.1f px in all)", (float)dr / K, (float)ring / (K * K));
+    if (rcut) n += snprintf(t + n, sizeof t - n, " | OUTLINE/SHADOW CUT up to %.2f px deep (%.1f px in all) at %s%s%s%s", (float)dr / K, (float)ring / (K * K),
+                            side & 1 ? "L" : "", side & 2 ? "R" : "", side & 4 ? "T" : "", side & 8 ? "B" : "");
     if (box) n += snprintf(t + n, sizeof t - n, " | OUTLINE KEPT AS A BOX (colour %d)", box);
     if (tall) n += snprintf(t + n, sizeof t - n, " | HEIGHT %.1f -> %.1f", gh, hh);
     if (wide) n += snprintf(t + n, sizeof t - n, " | WIDTH %.1f -> %.1f", gw, hw);
@@ -1589,7 +1643,7 @@ static int ent_make(Ent *e) {
     int alost[128], aring[128];   /* (BRIG_HD_AUDIT: per cell, the deepest cut (HD px) << 16 | its area; -1 = not redrawn) */
     for (int k = 0; k < 128; k++) alost[k] = aring[k] = -1;
     u8 *px = (u8 *)calloc((size_t)PW * PH, 1);
-    if (e->kind == 3) { done = label_make(e, px, K); alost[0] = s_aud_dlost << 16 | s_aud_lost; aring[0] = s_aud_dring << 16 | s_aud_ring; }
+    if (e->kind == 3) { done = label_make(e, px, K); alost[0] = s_aud_dlost << 16 | s_aud_lost; aring[0] = s_aud_side << 24 | s_aud_dring << 16 | s_aud_ring; }
     if (e->kind == 1 || e->kind == 2)   /* sheets and rows: the game's pixels enlarged under the redrawn characters */
         for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) px[(size_t)Y * PW + X] = e->src[(Y / K) * e->sw + X / K];
     static u8 idx[16 * 24];
@@ -1601,7 +1655,7 @@ static int ent_make(Ent *e) {
          * height; measured again: the width from its widest figure, the baseline moved in as one */
         memset(&s_fit, 0, sizeof s_fit);
         s_fit.on = 1; s_fit.sx = s_fit.sy = 1;
-        for (int step = 0; step < 3; step++) {
+        for (int step = 0; step < 12; step++) {
             int Y0 = 1 << 30, Y1 = -1, pT = 0, pB = 0; float sx = 1;
             for (int k = 0; k < n; k++) {
                 int cx, cy; unsigned u;
@@ -1623,8 +1677,11 @@ static int ent_make(Ent *e) {
                 if (needy > roomy && roomy > 0) s_fit.sy *= (float)roomy / needy;
                 continue;
             }
-            s_fit.sx = sx;
+            /* the width till every figure fits: a figure narrowed has its stems thickened back to the
+             * font's weight, so it comes out a little wider than asked (the big damage figures took 4 goes) */
+            if (sx < 1 && step < 11) { s_fit.sx *= sx * 0.995f; continue; }
             s_fit.dy = Y0 < pT ? pT - Y0 : Y1 > ch * K - 1 - pB ? ch * K - 1 - pB - Y1 : 0;
+            break;
         }
     }
     for (int k = 0; k < n; k++) {
@@ -1649,7 +1706,7 @@ static int ent_make(Ent *e) {
             else cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, NULL);
         }
         for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);
-        if (k < 128) { alost[k] = s_aud_dlost << 16 | s_aud_lost; aring[k] = s_aud_dring << 16 | s_aud_ring; }
+        if (k < 128) { alost[k] = s_aud_dlost << 16 | s_aud_lost; aring[k] = s_aud_side << 24 | s_aud_dring << 16 | s_aud_ring; }
         done++;
     }
     s_fit.on = 0;

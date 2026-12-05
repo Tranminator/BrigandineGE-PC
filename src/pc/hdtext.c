@@ -689,6 +689,10 @@ static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
          * name font's stems, "r" with two, is not one: drawn as one it put a bar down the stem) */
         if (best >= 0 && bn * 10 >= r->cnt[c] * 8 && r->cnt[c] * 3 >= r->cnt[r->interior]) { r->kind[c] = 2; r->kdx[c] = GD[best][0]; r->kdy[c] = GD[best][1]; }
     }
+    /* a lit / dark side runs along a side too: the name font's dark dots on its stems' top left corners
+     * ("l" has one, "u" three), taken by the font for a dark left side, drew a dark strip down every stem */
+    for (int c = 1; c < 16; c++)
+        if (r->kind[c] == 1 && r->cnt[c] && r->cnt[c] * 3 < r->cnt[r->interior]) r->kind[c] = 0;
     cell_fill(idx, W, h, &r->interior, r->kind, r->fill);
     for (int c = 1; c < 16; c++) r->nfill += r->fill[c] && r->cnt[c];
     for (int j = 0; j < h && j < 16; j++) {   /* the fill colour of each row: its commonest fill colour */
@@ -1593,6 +1597,9 @@ static void font_seed(GFont *f, unsigned u, int x, int y, int w, int h) {
     for (int k = 0; AL[k]; k++) { seed_build(s_pending_fn, s_pending_code, (unsigned char)AL[k], w, h, sd->idx[k]); sd->u[k] = (unsigned char)AL[k]; }
     sd->n = (int)strlen(AL);
     seed_learn(f);
+    /* a new version: the cells already made (a state's, learnt from its few letters) are redrawn by
+     * the whole alphabet's rules, not left beside new ones drawn by them */
+    font_publish(f); f->ver++;
     if (TRACE) rt_log("[ht] cell %dx%d: learnt from its %d letters", w * 4, h, sd->n);
 }
 /* a glyph cell upload: its entry (made the first time this cell content is seen) */

@@ -275,16 +275,17 @@ struct GFont {
     int sig; unsigned ver;
     int nodesc;                  /* its characters have no descenders (a row of digits / capitals) */
 };
-static GFont s_gf[12];
+#define NGF 16   /* glyph cell fonts, sheets, rows */
+static GFont s_gf[NGF];
 typedef struct Seed { int W, h, n; unsigned u[64]; u8 idx[64][16 * 24]; } Seed;
-static Seed *s_seed[12];   /* a glyph cell font's every letter, built by the game's own builder (font_seed) */
-static int seeded(const GFont *f) { int i = (int)(f - s_gf); return i >= 0 && i < 12 && s_seed[i] && s_seed[i]->n; }
+static Seed *s_seed[NGF];   /* a glyph cell font's every letter, built by the game's own builder (font_seed) */
+static int seeded(const GFont *f) { int i = (int)(f - s_gf); return i >= 0 && i < NGF && s_seed[i] && s_seed[i]->n; }
 static GFont *gfont(int w, int h) {
-    for (int i = 0; i < 12; i++) if (s_gf[i].w == w && s_gf[i].h == h) return &s_gf[i];
-    for (int i = 0; i < 12; i++) if (!s_gf[i].w) { s_gf[i].w = w; s_gf[i].h = h; return &s_gf[i]; }
-    memset(&s_gf[11], 0, sizeof s_gf[11]); s_gf[11].w = w; s_gf[11].h = h;
-    free(s_seed[11]); s_seed[11] = NULL;
-    return &s_gf[11];
+    for (int i = 0; i < NGF; i++) if (s_gf[i].w == w && s_gf[i].h == h) return &s_gf[i];
+    for (int i = 0; i < NGF; i++) if (!s_gf[i].w) { s_gf[i].w = w; s_gf[i].h = h; return &s_gf[i]; }
+    memset(&s_gf[NGF - 1], 0, sizeof s_gf[NGF - 1]); s_gf[NGF - 1].w = w; s_gf[NGF - 1].h = h;
+    free(s_seed[NGF - 1]); s_seed[NGF - 1] = NULL;
+    return &s_gf[NGF - 1];
 }
 static float medianf(const float *a, int n) {
     float t[64]; if (n > 64) n = 64;
@@ -1026,6 +1027,8 @@ static const struct { u64 img; int w, h, cw, ch, cols, rows, first, vx, vy; } FO
 static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx, vy; } FONT_ROWS[] = {
     { 0xfea4ed34494f51c2ull, 128, 256, 256, 144, 8, 8, "0123456789ABCDEF/", 896, 0 },   /* STAY.BIN UI: battle panel numbers */
     { 0xfea4ed34494f51c2ull, 128, 256, 256, 177, 8, 6, "0123456789", 896, 0 },          /* STAY.BIN UI: the level's small figures (5x6) */
+    { 0xfea4ed34494f51c2ull, 128, 256, 256, 186, 8, 13, "0123456789", 896, 0 },         /* STAY.BIN UI: the battle's damage / healing figures
+                                                                                         * (italic, shaded; drawn in a red or other palette) */
 };
 /* labels drawn in the STAY.BIN UI sheet: the rect (texels of the sheet) and what it says. The game draws
  * a label, or part of one, as a sprite; a sprite inside a rect is drawn from the label redrawn. */
@@ -1059,6 +1062,7 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
     { "0", 256, 120, 16, 24 }, { "1", 272, 120, 16, 24 }, { "2", 288, 120, 16, 24 }, { "3", 304, 120, 16, 24 },
     { "4", 320, 120, 16, 24 }, { "5", 336, 120, 16, 24 }, { "6", 352, 120, 16, 24 }, { "7", 368, 120, 16, 24 },
     { "8", 384, 120, 16, 24 }, { "9", 400, 120, 16, 24 },
+    { "CRITICAL!", 184, 32, 37, 8 },   /* over the unit hit by a critical blow */
     { "+", 424, 144, 7, 7, 0, -1, -3 },   /* the level-up stat gains' sign: drawn before figures from the font sheet,
                                            * 3 rows below their cell's top ("STR +1") */
 };
@@ -1386,6 +1390,7 @@ static int glyph_matches(const u8 *idx, int cw, int ch, const u8 *hd, int hs, in
 /* the HD pixels of an entry at the current scale; 0 = nothing drawn (the game's pixels are used) */
 static int ent_make(Ent *e) {
     int K = s_K, PW = e->sw * K, PH = e->sh * K, cw = 0, ch = 0, n = e->kind == 3 ? 0 : ent_cells(e, &cw, &ch), done = 0;
+    double t0 = TRACE && e->kind != 3 ? now_ms() : 0;
     u8 *px = (u8 *)calloc((size_t)PW * PH, 1);
     if (e->kind == 3) done = label_make(e, px, K);
     if (e->kind == 1 || e->kind == 2)   /* sheets and rows: the game's pixels enlarged under the redrawn characters */
@@ -1417,6 +1422,8 @@ static int ent_make(Ent *e) {
         done++;
     }
     free(tmp);
+    if (TRACE && e->kind != 3) rt_log("[ht] %s %d,%d %dx%d: %d characters redrawn (%.1f ms, vblank %u)", e->kind == 0 ? "glyph" : e->kind == 1 ? "font sheet" : "font row",
+                                      e->sx, e->sy, e->sw, e->sh, done, now_ms() - t0, g_vblank_count);
     if (!done) { free(px); return 0; }
     int same = e->px && e->K == K;
     free(e->px); e->px = px; e->K = K; e->ver = e->f->ver;
@@ -1481,7 +1488,7 @@ static void seed_build(RecompFn fn, int code, unsigned ch, int w, int h, u8 *idx
 }
 static void font_seed(GFont *f, unsigned u, int x, int y, int w, int h) {
     int slot = (int)(f - s_gf);
-    if (slot < 0 || slot >= 12 || s_seed[slot] || !s_pending_fn) return;
+    if (slot < 0 || slot >= NGF || s_seed[slot] || !s_pending_fn) return;
     Seed *sd = (Seed *)calloc(1, sizeof *sd);
     if (!sd) return;
     s_seed[slot] = sd;   /* tried once (n stays 0 if the check below fails: the font learns as it goes) */
@@ -1528,11 +1535,14 @@ static void labels_add(int m, int x, int y) {
         n++;
     }
     rt_log("[ht] %d labels in %016llx", n, (unsigned long long)img);
-    /* banner words (19 px and up: the phase banners, "TURN" and its figures) redrawn now (a map, a battle
-     * or a state loading), not in the frame they first show: such a word at 8x takes a few ms, and the
-     * phase change, then the turn banner, stalled a beat */
+    /* what pops up in the middle of the action redrawn now (a map, a battle or a state loading), not in
+     * the frame it first shows: such a word at 8x takes a few ms, and the phase change, then the turn
+     * banner, stalled a beat. Banner words (19 px and up: the phase banners, "TURN" and its figures),
+     * the battle's calls ("MISS!", "CRITICAL!"), the picture's rows of figures (the damage figures:
+     * 3.7 ms in the frame of the first blow) */
     for (Ent *e = ent_first(img); e; e = e->next_same)
-        if (e->kind == 3 && LABELS[e->def].h >= 19 && (!e->px || e->K != s_K || e->ver != e->f->ver) &&
+        if ((e->kind == 2 || (e->kind == 3 && (LABELS[e->def].h >= 19 || strchr(LABELS[e->def].text, '!')))) &&
+            (!e->px || e->K != s_K || e->ver != e->f->ver) &&
             !(e->fail_K == s_K && e->fail_ver == e->f->ver) && !ent_make(e)) {
             e->fail_K = s_K; e->fail_ver = e->f->ver;
         }
@@ -1748,7 +1758,7 @@ int ht_imm(u32 addr, s32 *value) {
      * (room for its descenders): the figure goes where its baseline meets the name's */
     if ((ovl == 6 && (addr == 0x800C63E8u || addr == 0x800C7B2Cu)) || (ovl == 5 && addr == 0x800CA5B8u)) {
         const GFont *nm = NULL, *fg = NULL;
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < NGF; i++) {
             if (s_gf[i].w == 1000 && s_gf[i].h == FONT_SHEETS[0].ch) nm = &s_gf[i];
             if (s_gf[i].w == 2000 && s_gf[i].h == FONT_ROWS[0].ch) fg = &s_gf[i];
         }
@@ -1766,7 +1776,7 @@ void ht_configure(int on) {
 void ht_set_font(int family) {
     if (!kanji_hd_set_family(family)) return;
     s_fam_gen++;
-    for (int i = 0; i < 12; i++) if (s_gf[i].w) {
+    for (int i = 0; i < NGF; i++) if (s_gf[i].w) {
         int w = s_gf[i].w, h = s_gf[i].h, nd = s_gf[i].nodesc; unsigned ver = s_gf[i].ver;
         memset(&s_gf[i], 0, sizeof s_gf[i]);
         s_gf[i].w = w; s_gf[i].h = h; s_gf[i].nodesc = nd; s_gf[i].ver = ver + 1;
@@ -1776,8 +1786,8 @@ void ht_set_font(int family) {
         if (e->kind == 3) { unsigned ver = e->f->ver; memset(e->f, 0, sizeof *e->f); e->f->ver = ver + 1; label_learn(e); }
         else ent_learn(e);
     }
-    for (int i = 0; i < 12; i++) if (s_gf[i].w && seeded(&s_gf[i])) seed_learn(&s_gf[i]);
-    for (int i = 0; i < 12; i++) if (s_gf[i].w) font_publish(&s_gf[i]);
+    for (int i = 0; i < NGF; i++) if (s_gf[i].w && seeded(&s_gf[i])) seed_learn(&s_gf[i]);
+    for (int i = 0; i < NGF; i++) if (s_gf[i].w) font_publish(&s_gf[i]);
     for (int i = 0; i < s_all_n; i++) { Ent *e = s_all[i]; free(e->px); e->px = NULL; e->fail_K = 0; e->fail_ver = 0; }
     atlas_clear();
 }

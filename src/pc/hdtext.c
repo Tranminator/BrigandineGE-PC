@@ -875,23 +875,52 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
         }
     } else if (lay) return 0;
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
-    kanji_hd_set_slant(lean, base - 0.36f * em);   /* (about the letters' middle: their centre stays) */
-    int drew = kanji_hd_draw(u, K, W, h, cx, base, em, wfac, 1e9f, light, cov);
-    kanji_hd_set_slant(0, 0);
-    if (!drew) { free(cov); return 0; }
-    if (t == 0) {
-        float stem = hd_stem(em, light), want = f->stroke > stem ? f->stroke : stem;
-        if (want > stem + 0.6f) want = stem + 0.6f;   /* (bolder closes the counters of small letters: a 6 like an 8) */
-        if (!light && em < 12) want = stem;   /* a heavy font is drawn in the HD bold, already its weight: made bolder
-                                    * still, small letters / digits fill in (the game's 2-pixel stems in a 5-pixel digit).
-                                    * Big letters take the game's weight (the castle name's 3-pixel stems in a 15-row
-                                    * cell came out at the HD bold's 1.9: thin, and narrow once squeezed back) */
-        /* up and down to the game's bars (not its stems: 1-pixel bars thickened to 2 close the
-         * counters of a 6, 8, 9) */
-        float bar = f->bar > 0 ? f->bar : f->stroke, wantb = bar > stem ? bar : stem;
-        if (wantb > want) wantb = want;
-        float ry = (wantb - stem) * 0.5f, rx = (want - stem * wfac) * 0.5f;
-        cov = morph(cov, PW, PH, (int)lrintf(rx * K), (int)lrintf(ry * K));
+    /* a character drawn in its cell (no line layout) stays whole inside it, its outline / shadow too:
+     * the game draws each cell as its own sprite, so ink past the cell's side is cut off (the damage
+     * figures' lean took the top left of a 7 past its cell) */
+    int padL = 0, padR = 0;
+    for (int c = 1; c < 16; c++) {
+        if (!R.cnt[c]) continue;
+        if (R.kind[c] == 3) { if (padL < K) padL = K; if (padR < K) padR = K; }
+        if ((R.kind[c] == 2 || R.kind[c] == 4) && R.kdx[c] > 0 && padR < R.kdx[c] * K) padR = R.kdx[c] * K;
+        if ((R.kind[c] == 2 || R.kind[c] == 4) && R.kdx[c] < 0 && padL < -R.kdx[c] * K) padL = -R.kdx[c] * K;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) { free(cov); cov = (u8 *)malloc((size_t)PW * PH); }
+        memset(cov, 0, (size_t)PW * PH);
+        kanji_hd_set_slant(lean, base - 0.36f * em);   /* (about the letters' middle: their centre stays) */
+        int drew = kanji_hd_draw(u, K, W, h, cx, base, em, wfac, 1e9f, light, cov);
+        kanji_hd_set_slant(0, 0);
+        if (!drew) { free(cov); return 0; }
+        if (t == 0) {
+            float stem = hd_stem(em, light), want = f->stroke > stem ? f->stroke : stem;
+            if (want > stem + 0.6f) want = stem + 0.6f;   /* (bolder closes the counters of small letters: a 6 like an 8) */
+            if (!light && em < 12) want = stem;   /* a heavy font is drawn in the HD bold, already its weight: made bolder
+                                        * still, small letters / digits fill in (the game's 2-pixel stems in a 5-pixel digit).
+                                        * Big letters take the game's weight (the castle name's 3-pixel stems in a 15-row
+                                        * cell came out at the HD bold's 1.9: thin, and narrow once squeezed back) */
+            /* up and down to the game's bars (not its stems: 1-pixel bars thickened to 2 close the
+             * counters of a 6, 8, 9) */
+            float bar = f->bar > 0 ? f->bar : f->stroke, wantb = bar > stem ? bar : stem;
+            if (wantb > want) wantb = want;
+            float ry = (wantb - stem) * 0.5f, rx = (want - stem * wfac) * 0.5f;
+            cov = morph(cov, PW, PH, (int)lrintf(rx * K), (int)lrintf(ry * K));
+        }
+        if (lay || t != 0) break;
+        int x0 = PW, x1 = -1;
+        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) if (cov[(size_t)Y * PW + X] >= 128) { if (X < x0) x0 = X; if (X > x1) x1 = X; }
+        if (x1 < x0) break;
+        int need = x1 - x0 + 1, room = PW - padL - padR;
+        if (need > room && room > 0 && pass == 0) { wfac *= (float)room / need; continue; }   /* narrowed to fit */
+        int sh = x0 < padL ? padL - x0 : x1 > PW - 1 - padR ? PW - 1 - padR - x1 : 0;
+        if (sh) {   /* moved in */
+            for (int Y = 0; Y < PH; Y++) {
+                u8 *row = cov + (size_t)Y * PW;
+                if (sh > 0) { memmove(row + sh, row, (size_t)(PW - sh)); memset(row, 0, (size_t)sh); }
+                else { memmove(row, row - sh, (size_t)(PW + sh)); memset(row + PW + sh, 0, (size_t)-sh); }
+            }
+        }
+        break;
     }
     cell_paint(&R, cov, PW, PH, K, out, ostride, 0);
     free(cov);
@@ -1062,7 +1091,8 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
     { "0", 256, 120, 16, 24 }, { "1", 272, 120, 16, 24 }, { "2", 288, 120, 16, 24 }, { "3", 304, 120, 16, 24 },
     { "4", 320, 120, 16, 24 }, { "5", 336, 120, 16, 24 }, { "6", 352, 120, 16, 24 }, { "7", 368, 120, 16, 24 },
     { "8", 384, 120, 16, 24 }, { "9", 400, 120, 16, 24 },
-    { "CRITICAL!", 184, 32, 37, 8 },   /* over the unit hit by a critical blow */
+    { "CRITICAL!", 182, 32, 41, 8 },   /* over the unit hit by a critical blow (a blank column either side: its outline
+                                        * runs along the picture's four sides, taken for a box it would stay as it is) */
     { "+", 424, 144, 7, 7, 0, -1, -3 },   /* the level-up stat gains' sign: drawn before figures from the font sheet,
                                            * 3 rows below their cell's top ("STR +1") */
 };
@@ -1354,7 +1384,7 @@ static int label_make(Ent *e, u8 *px, int K) {
             break;
         }
     int ok = label_draw(e->f, txt, W, h, LABELS[e->def].text, K, px, PW, LABELS[e->def].plaque, &G);
-    if (TRACE) rt_log("[ht] label \"%s\" %s (%.1f ms, vblank %u)", LABELS[e->def].text, ok ? "redrawn" : "kept", now_ms() - t0, g_vblank_count);
+    if (TRACE) rt_log("[ht] label \"%s\" %s (%.1f ms, vblank %u; size %.2f, stroke %.2f)", LABELS[e->def].text, ok ? "redrawn" : "kept", now_ms() - t0, g_vblank_count, G.sy, G.sy > 0 ? G.stroke : e->f->stroke);
     free(txt); free(base);
     if (ok) label_debug(e, px, K);
     return ok;
@@ -1429,8 +1459,10 @@ static int ent_make(Ent *e) {
     free(e->px); e->px = px; e->K = K; e->ver = e->f->ver;
     {   /* debug: BRIG_HD_GLYPHDIR: each glyph cell and its HD version (PGM) */
         const char *dir = getenv("BRIG_HD_GLYPHDIR");
-        if (dir && e->kind == 0) {
-            char p[1100]; snprintf(p, sizeof p, "%s/glyph_%04X_%dx%d.pgm", dir, (unsigned)e->def, e->sw, e->sh);
+        if (dir && e->kind != 3) {   /* (sheets and rows too; labels: BRIG_HD_LABELDIR) */
+            char p[1100];
+            if (e->kind == 0) snprintf(p, sizeof p, "%s/glyph_%04X_%dx%d.pgm", dir, (unsigned)e->def, e->sw, e->sh);
+            else snprintf(p, sizeof p, "%s/%s_%d_%dx%d.pgm", dir, e->kind == 1 ? "sheet" : "row", e->def, e->sw, e->sh);
             FILE *f = fopen(p, "wb");
             if (f) {
                 fprintf(f, "P5\n%d %d\n255\n", PW * 2, PH);

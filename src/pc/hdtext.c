@@ -970,6 +970,9 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
             float bar = f->bar > 0 ? f->bar : f->stroke, wantb = bar > stem ? bar : stem;
             if (wantb > want) wantb = want;
             float ry = (wantb - stem) * 0.5f, rx = (want - stem * wfac) * 0.5f;
+            /* a row narrowed to fit its cells: the figures squeezed whole, their stems narrowed with
+             * them (thickened back to the font's weight, the counters of a 0, 4, 6, 8, 9 closed up) */
+            if (fit && s_fit.sx < 1) rx = (want - stem * wfac / s_fit.sx) * 0.5f * s_fit.sx;
             arx = (int)lrintf(rx * K); ary = (int)lrintf(ry * K);
             cov = morph(cov, CPW, CPH, arx, ary);
         }

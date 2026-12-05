@@ -1297,6 +1297,26 @@ static void label_split(const Ent *e, u8 *txt, u8 *base) {
         }
         bg[c] = ok;
     }
+    /* ... and not an outline: a box has room of its own away from the letters, an outline every pixel
+     * by a letter (in a label whose letters fill its height, the outline runs along all four sides:
+     * "EXPERT!", "ATTACK", "MAGIC" kept their outline as a block behind the redrawn letters; of their
+     * outline 0-2 pixels stand off a letter, the corners, of the level plate's box 157 of 214) */
+    if (!LABELS[e->def].plaque) for (int c = 1; c < 16; c++) {
+        if (!bg[c]) continue;
+        int n = 0, off = 0;
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+            if (e->src[j * W + i] != c) continue;
+            int near = 0;
+            for (int dy = -1; dy <= 1 && !near; dy++) for (int dx = -1; dx <= 1; dx++) {
+                int jj = j + dy, ii = i + dx;
+                if (jj < 0 || ii < 0 || jj >= h || ii >= W) continue;
+                int d = e->src[jj * W + ii];
+                if (d && d != c && !bg[d]) { near = 1; break; }
+            }
+            n++; off += !near;
+        }
+        if (off * 10 < n) bg[c] = 0;
+    }
     if (LABELS[e->def].plaque) {
         /* the plate: its frame (the edges of its opaque box) as it is, inside it one plain colour (its
          * commonest), the text redrawn on that (its pattern cannot be told from the letters); colours

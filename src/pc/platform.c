@@ -238,6 +238,7 @@ static void present(int skipped) {
     }
     int in_range = (!sf_ || frame_no >= atoi(sf_)) && (!st_ || frame_no <= atoi(st_));
     if (dir && ev && atoi(ev) > 0 && in_range && (frame_no % atoi(ev)) == 0) {
+        rt_log("[shot] frame %d at vblank %u (BRIG_KEYS / BRIG_INPUT count vblanks)", frame_no, g_vblank_count);
         SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);
         if (sf && sf->pitch == ow * 4 && vgl_read_pixels((u32 *)sf->pixels, ow, oh)) {
             char path[512];

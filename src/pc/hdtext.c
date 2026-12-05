@@ -57,7 +57,7 @@ static u32 mix64(u64 a) { a ^= a >> 33; a *= 0xff51afd7ed558ccdull; a ^= a >> 33
  * what they are stay with it, so it can be made again at another scale or when its font settles. */
 typedef struct GFont GFont;
 /* a cell drawn at the HD font's own width: its pen origin and advance (cell pixels), the game's ink columns */
-typedef struct LayC { float ox, adv; signed char gl, gr, ok, cls; } LayC;   /* cls: 0 letter, 1 digit, 2 punctuation */
+typedef struct LayC { float ox, adv; signed char gl, gr, ok, cls; } LayC;   /* cls: 0 other, 1 digit, 2 punctuation, 3 letter */
 typedef struct Ent {
     u64 img;                    /* hash of the uploaded image */
     s16 sx, sy, sw, sh;         /* the area, in texels of the image */
@@ -1782,7 +1782,7 @@ static int ent_make(Ent *e) {
             LayC *c = &e->lc[k];
             c->ok = (signed char)cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, &L);
             if (c->ok) { c->ox = L.ox; c->adv = L.adv; c->gl = (signed char)L.gl; c->gr = (signed char)L.gr;
-                         unsigned a = latin(u); c->cls = (signed char)(a < 128 && isdigit((int)a) ? 1 : a < 128 && a && strchr(",.!?;:", (int)a) ? 2 : 0); }
+                         unsigned a = latin(u); c->cls = (signed char)(a < 128 && isdigit((int)a) ? 1 : a < 128 && a && strchr(",.!?;:", (int)a) ? 2 : a < 128 && isalpha((int)a) ? 3 : 0); }
             else cell_draw(e->f, idx, cw, ch, u, K, tmp, cw * K, NULL);
         }
         for (int j = 0; j < ch * K; j++) memcpy(px + (size_t)(cy * K + j) * PW + (size_t)cx * K, tmp + (size_t)j * cw * K, (size_t)cw * K);

@@ -861,7 +861,8 @@ static void lay_emit_sprites(void) {
     int n = s_nlay; s_nlay = 0;
     qsort(s_lay, (size_t)n, sizeof s_lay[0], lay_cmp);
     int sx0 = g_gpu.area_x0, sy0 = g_gpu.area_y0, sx1 = g_gpu.area_x1, sy1 = g_gpu.area_y1, ssm = g_gpu.semi_mode;
-    float pen = s_ll.pen;
+    float pen = s_ll.pen, nshift = 0, pshift = 0;   /* pshift: how far the last glyph moved off the game's place */
+    int nrun = 0;   /* in a number that follows its words: moved with them by nshift */
     for (int i = 0; i < n; i++) {
         LayG *L = &s_lay[i];
         /* the same line: letters touching (a word), or after a space as wide as the game's (the next
@@ -878,11 +879,30 @@ static void lay_emit_sprites(void) {
             int ig = (L->x + L->gl) - (P->x + P->gr + 1) - 1;
             if (ig >= 2) sp = (float)ig;
         }
+        /* ... or before a sign (the game's '+' carries its space on its left: "RunePow +30" came out
+         * "RunePow+30", the sign laid against the word) */
+        if (cont && gap <= 1 && P && P->cls == 3 && L->cls == 0) {
+            int ig = (L->x + L->gl) - (P->x + P->gr + 1) - 1;
+            if (ig >= 3) sp = (float)ig;
+        }
         /* digits, and what follows one ("676/676", "4-6"), stay where the game sets them: columns of
-         * figures, right-aligned numbers */
-        if (L->cls == 1 || (P && P->cls == 1)) cont = 0;
-        float qx = cont ? pen + (gap > 1 ? (float)gap : sp) - L->ox : (float)L->x;
+         * figures, right-aligned numbers. A number inside a sentence (a word, a space, the number:
+         * "by around 18") follows its words, all its figures moved as one (left where the game set
+         * it, the HD words being narrower, it stood off them by a wide gap) */
+        int fig = L->cls == 1 || (P && P->cls == 1), run = 0;
+        if (fig && cont) {
+            /* (a letter, a space, a figure: "around 18", "Lv 27"; not a column of figures a wider gap
+             * off its label, "HP   676", "Exp.   11620", nor what follows a figure, "676/676", "4- 6") */
+            if (L->cls == 1 && P && P->cls == 3 && gap > 1 && gap <= 6) { run = 1; nshift = pen + (float)gap - L->ox - (float)L->x; }
+            /* (a sign the line moved, then its figures: "+30", "+1", set after it at the HD advances) */
+            else if (L->cls == 1 && P && P->cls == 0 && gap <= 6 && !nrun && pshift != 0) { run = 1; nshift = pen + (gap > 1 ? (float)gap : 0) - L->ox - (float)L->x; }
+            else if (nrun) run = 1;
+        }
+        nrun = run;
+        if (fig) cont = 0;
+        float qx = run ? (float)L->x + nshift : cont ? pen + (gap > 1 ? (float)gap : sp) - L->ox : (float)L->x;
         pen = qx + L->ox + L->adv;
+        pshift = qx - (float)L->x;
         s_ll.on = 1; s_ll.y = L->y; s_ll.h = L->h; s_ll.end = L->x + L->w; s_ll.pen = pen;
         g_gpu.area_x0 = L->ax0; g_gpu.area_y0 = L->ay0; g_gpu.area_x1 = L->ax1; g_gpu.area_y1 = L->ay1; g_gpu.semi_mode = L->semi_mode;
         memcpy(s_cur_hd, L->hd, sizeof s_cur_hd);

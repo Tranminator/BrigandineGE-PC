@@ -1056,7 +1056,7 @@ static int run_measure(const char *text, int len, Run *r) {
  * part is laid out over its own ink in the picture (the gaps between the original's ink columns), so
  * no letter spills into the neighbouring sprite */
 /* a row of labels in one picture is set in one font: its size, baseline, width and weight (gsy 0: none) */
-typedef struct { float sy, base, w, stroke, slant, dx; } LGroup;   /* dx: the text moved right (cell px) */
+typedef struct { float sy, base, w, stroke, slant, dx, red; } LGroup;   /* dx: the text moved right (cell px); red: how far a label may be spaced out to the game's width (its share of it; 0: not) */
 static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain, const LGroup *G) {
     int save = s_ixs; s_ixs = W;
     Rules R;
@@ -1139,16 +1139,27 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
         }
         if (sx < sy * 0.6f) sx = sy * 0.6f;
         if (sx > sy * 1.6f) sx = sy * 1.6f;
+        /* a label narrower than the game's at the row's width (its letters narrower in the HD font than
+         * the row's others: "Status" 28.4 px for the game's 30) keeps the row's letters and is spaced out
+         * to the game's width, as wide as its height allows (a row set lower than the game's, Str. Int.
+         * Cost., keeps its proportions: not spread) */
+        float trk = 0;
+        if (G && G->sy > 0 && G->red > 0 && r.n > 1) {   /* (not a label set in another font: red 0) */
+            float hr = G->red < 1 ? G->red : 1, have = (r.x1 - r.x0) * sx;
+            float want = ink_w * hr;
+            if (want - have > 0.5f) trk = (want - have) / (float)(r.n - 1);
+            if (trk > 0.6f) trk = 0.6f;
+        }
         /* the room: the outline's inner edge on the label's outer sides (between parts, their gap) */
         int lo = p == 0 ? pad[0] : -M, hi = p == np - 1 ? PW - 1 - pad[1] : PW - 1 + M;
         u8 *pc = NULL; int sh = 0;
         for (int it = 0; it < 6; it++) {
-            float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx) * 0.5f + (G ? G->dx : 0);   /* centred if the width was clamped */
+            float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx - trk * (float)(r.n - 1)) * 0.5f + (G ? G->dx : 0);   /* centred if the width was clamped */
             free(pc); pc = (u8 *)calloc((size_t)ABW * ABH, 1);
             int dr = 0;
             for (int k = 0; k < r.n; k++) {
                 if (!r.has[k]) continue;
-                float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx;
+                float cx = x0 + (r.px[k] + (r.bx[k][0] + r.bx[k][2]) * 0.5f - r.x0) * sx + trk * (float)k;
                 kanji_hd_set_slant(slant, base + AP - 0.36f * sy);
                 dr |= kanji_hd_draw_max((unsigned char)part[p][k], K, W + 2 * AP, h + 2 * AP, cx + AP, base + AP, sy, sx / sy, 1e9f, light, pc);
                 kanji_hd_set_slant(0, 0);
@@ -1164,7 +1175,7 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
             if (x1p < x0p) break;
             int need = x1p - x0p + 1, room = hi - lo + 1;
             /* narrowed till it fits (the weight added does not narrow with it) */
-            if (need > room && room > 2 * rad && it < 5) { sx *= (float)(room - 2 * rad) / (need - 2 * rad) * 0.995f; continue; }
+            if (need > room && room > 2 * rad && it < 5) { float q = (float)(room - 2 * rad) / (need - 2 * rad) * 0.995f; sx *= q; trk *= q; continue; }
             sh = x0p < lo ? lo - x0p : x1p > hi ? hi - x1p : 0;
             break;
         }
@@ -1500,6 +1511,7 @@ static void label_group(const Ent *e, LGroup *G) {
     float top = medianf(tp, nt);
     G->sy = (G->base - top) / cap;
     if (G->sy <= 0) { G->sy = 0; return; }
+    float sy_cap = G->sy;   /* (the game's capitals' height: what the row gives up below is G->red) */
     /* the tallest letters no higher than the game's: its ascenders and round letters stand as tall as
      * its capitals, the HD font's 'd', 'f', 'l' and 'O' rise above them (sized by the capitals alone,
      * they ran into the outline row: "Decide", "Profile", "Back" lost their outline on top) */
@@ -1523,6 +1535,7 @@ static void label_group(const Ent *e, LGroup *G) {
         float t0 = G->base - hi * G->sy, span = (hi - lo) * G->sy;
         if (r > 0 && span > 4 * r) { G->sy *= (span - 2 * r) / span; G->base = t0 + r + hi * G->sy; }
     }
+    G->red = desc_any ? G->sy / sy_cap : 1;   /* (a row shrunk for its descenders keeps its proportions) */
     for (int k = 0; k < nw; k++) ws[k] = (iw[k] - G->slant * (G->base - top)) / rw[k];   /* (upright width: less the lean over the letters' height) */
     G->w = medianf(ws, nw) / G->sy;
 }
@@ -1556,7 +1569,7 @@ static int label_make(Ent *e, u8 *px, int K) {
         for (const Ent *q = ent_first(FONT_SHEETS[-LABELS[e->def].row - 1].img); q; q = q->next_same) {
             const GFont *sf = q->f;
             if (q->kind != 1 || !sf || sf->em[0] <= 0 || sf->base[0] == 0) continue;
-            G.sy = sf->em[0]; G.base = LABELS[e->def].rowy + sf->base[0]; G.stroke = sf->stroke; G.slant = 0;
+            G.sy = sf->em[0]; G.base = LABELS[e->def].rowy + sf->base[0]; G.stroke = sf->stroke; G.slant = 0; G.red = 0;
             G.w = sf->wfac > 0 ? sf->wfac : 1.0f;
             /* the sign whole inside its picture (the game's sits lower in the line than the HD
              * font's: the picture starts below the HD sign's top), moved as little as needed */
@@ -1574,7 +1587,7 @@ static int label_make(Ent *e, u8 *px, int K) {
         for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
             const GFont *rf = q->f;
             if (q->kind != 2 || q->def != LABELS[e->def].row - 1 || !rf || rf->em[0] <= 0) continue;
-            G.sy = rf->em[0]; G.base = LABELS[e->def].rowy + rf->base[0]; G.stroke = rf->stroke; G.slant = 0;
+            G.sy = rf->em[0]; G.base = LABELS[e->def].rowy + rf->base[0]; G.stroke = rf->stroke; G.slant = 0; G.red = 0;
             G.w = rf->wfac > 0 ? rf->wfac : rf->dig_w > 0 ? rf->dig_w / rf->em[0] : 1.0f;
             break;
         }

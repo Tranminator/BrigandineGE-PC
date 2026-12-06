@@ -1919,13 +1919,12 @@ static void labels_add(int m, int x, int y) {
         n++;
     }
     rt_log("[ht] %d labels in %016llx", n, (unsigned long long)img);
-    /* what pops up in the middle of the action redrawn now (a map, a battle or a state loading), not in
-     * the frame it first shows: such a word at 8x takes a few ms, and the phase change, then the turn
-     * banner, stalled a beat. Banner words (19 px and up: the phase banners, "TURN" and its figures),
-     * the battle's calls ("MISS!", "CRITICAL!"), the picture's rows of figures (the damage figures:
-     * 3.7 ms in the frame of the first blow) */
+    /* the picture's words and rows of figures redrawn now (a map, a battle or a state loading), not in
+     * the frame each first shows: a word at 8x takes up to a few ms, and the phase change, the turn
+     * banner, the first blow's damage figures (3.7 ms), the battle panel's first show ("Mp." "Hp."
+     * "LV.": 2.2 ms with the unit's name) each stalled a beat */
     for (Ent *e = ent_first(img); e; e = e->next_same)
-        if ((AUDIT || e->kind == 2 || (e->kind == 3 && (LABELS[e->def].h >= 19 || strchr(LABELS[e->def].text, '!')))) &&
+        if ((e->kind == 2 || e->kind == 3) &&
             (!e->px || e->K != s_K || e->ver != e->f->ver) &&
             !(e->fail_K == s_K && e->fail_ver == e->f->ver) && !ent_make(e)) {
             e->fail_K = s_K; e->fail_ver = e->f->ver;

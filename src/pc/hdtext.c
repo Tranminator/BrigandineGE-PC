@@ -270,6 +270,7 @@ struct GFont {
     double cnt[16];
     float inter[16][16][NRULE], uni[16][16][NRULE];   /* [fill][colour][rule]: each colour against each possible fill */
     float em_s[2][64], bl_s[2][64]; int em_n[2], bl_n[2], em_tall[2];
+    float gbase;   /* the game's own baseline (Latin; base[0] is the HD one, moved for the descenders) */
     float st_s[64]; int st_n;    /* stroke width samples (cell pixels) */
     float br_s[64]; int br_n;    /* bar thickness samples (cell pixels) */
     float dc_s[64]; int dc_n;    /* digits' ink centres (cell pixels) */
@@ -568,6 +569,7 @@ static int font_publish(GFont *f) {
     for (int t = 0; t < 2; t++) {
         float em = f->em_n[t] ? medianf(f->em_s[t], f->em_n[t]) : 0;
         float bl = f->bl_n[t] ? medianf(f->bl_s[t], f->bl_n[t]) : 0;
+        if (t == 0) f->gbase = bl;
         if (t == 0 && em > 0 && f->h > 0) {
             /* The letters
              * - fit their cell, ascenders ('d', 'l') and descenders ('g', 'y') whole (a size measured
@@ -2049,6 +2051,13 @@ int ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr, int *cls) 
     const LayC *c = &e->lc[s_lk_k];
     *ox = c->ox; *adv = c->adv; *cw = s_lk_cw; *cu = s_lk_u; *gl = c->gl; *gr = c->gr; *cls = c->cls;
     return 1;
+}
+/* how far above the game's baseline the HD letters of what ht_lookup last found sit (cell px): a mark
+ * set beside them moves up as much */
+float ht_lay_rise(void) {
+    const Ent *e = s_lk;
+    if (!e || e->kind == 3 || !e->f || e->f->gbase <= 0 || e->f->base[0] <= 0) return 0;
+    return e->f->gbase - e->f->base[0];
 }
 int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {
     (void)clut;

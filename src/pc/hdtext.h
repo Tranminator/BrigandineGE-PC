@@ -25,7 +25,8 @@ void ht_on_reset(void);                              /* VRAM replaced wholesale 
 int  ht_lookup(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]);
 /* after a hit: the glyph is laid out in its line (its pen origin and advance in cell pixels, the cell's
  * width and its first texel column in the page); 0 = drawn where the game draws it */
-int  ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr, int *cls);   /* gl, gr: the game's ink columns; cls: 0 letter, 1 digit, 2 punctuation */
+int  ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr, int *cls);   /* gl, gr: the game's ink columns; cls: 0 other, 1 digit, 2 punctuation, 3 letter */
+float ht_lay_rise(void);   /* the HD letters' baseline above the game's, cell px (what ht_lookup last found) */
 int  ht_blank(u32 tp, int umin, int vmin, int umax, int vmax);   /* a 4-bit sprite drawing nothing */
 unsigned ht_atlas(void);                             /* GL_R8 texture of HD cells (palette indices) */
 void ht_gl_reset(void);                              /* GL objects are being destroyed */

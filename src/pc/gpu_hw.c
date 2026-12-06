@@ -430,6 +430,11 @@ static int s_npq;    /* glyph quads held for laying out (poly_emit) */
 static int s_npblank; /* ... and blank quads (spaces) skipped among them */
 /* the line drawn last (kept between holds: a space the game draws as a blank sprite ends a hold) */
 static struct { int on, y, h, end; float pen; } s_ll;
+/* the lines laid out this frame, each where the game's ended and where the HD letters end: a small
+ * sprite the game sets right after a line's last letter (the A / B mark after a magic's name, "Healing
+ * Word" then its mark) follows the HD letters, else it sat on the last letter or off it */
+static struct { int y, h, end; float pen, rise; } s_le[128];
+static int s_nle;
 static void flush(void) {
     lay_emit();
     if (!s_nverts) { s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; return; }
@@ -765,7 +770,7 @@ int hw_set_scale(int scale) {
 
 int hw_scale(void) { return g_hw_on ? s_scale : 1; }
 int hw_max_scale(void) { init_once(); return s_max_scale; }
-void hw_invalidate(void) { s_nlay = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
+void hw_invalidate(void) { s_nle = 0; s_nlay = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
 
 /* ------------------------------------------------------------------ primitive intake */
 static void begin_prim(int semi_mode_needed, int text) {
@@ -847,7 +852,7 @@ static void put_vert(Vert *o, float x, float y, int r, int g, int b, float u, fl
 typedef struct {
     int x, y, w, h, r, g, b, raw, semi, v0, cw, cu, gl, gr, cls, semi_mode, mask, ax0, ay0, ax1, ay1;
     u32 clut, tp, tw, hd[4];
-    float ox, adv;
+    float ox, adv, rise;
 } LayG;
 static LayG s_lay[1024];
 #define P_W(P) ((P) ? (P)->w : 1)   /* (touching letters: the next starts after the last's start) */
@@ -904,6 +909,11 @@ static void lay_emit_sprites(void) {
         pen = qx + L->ox + L->adv;
         pshift = qx - (float)L->x;
         s_ll.on = 1; s_ll.y = L->y; s_ll.h = L->h; s_ll.end = L->x + L->w; s_ll.pen = pen;
+        {   /* (the same line goes on: its end moves; else a new line) */
+            int k = s_nle ? (s_nle - 1) % 128 : -1;
+            if (!(k >= 0 && cont && s_le[k].y == L->y && s_le[k].h == L->h)) k = s_nle++ % 128;
+            s_le[k].y = L->y; s_le[k].h = L->h; s_le[k].end = L->x + L->w; s_le[k].pen = pen; s_le[k].rise = L->rise;
+        }
         g_gpu.area_x0 = L->ax0; g_gpu.area_y0 = L->ay0; g_gpu.area_x1 = L->ax1; g_gpu.area_y1 = L->ay1; g_gpu.semi_mode = L->semi_mode;
         memcpy(s_cur_hd, L->hd, sizeof s_cur_hd);
         begin_prim(L->semi ? L->semi_mode : -1, 1);
@@ -1111,7 +1121,7 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
         L->x = x; L->y = y; L->w = w; L->h = h; L->r = r; L->g = g; L->b = b; L->raw = raw; L->semi = semi; L->v0 = v0;
         L->semi_mode = g_gpu.semi_mode; L->mask = g_gpu.mask_set;
         L->ax0 = g_gpu.area_x0; L->ay0 = g_gpu.area_y0; L->ax1 = g_gpu.area_x1; L->ay1 = g_gpu.area_y1;
-        L->clut = clut; L->tp = tp; L->tw = tw_bits(); memcpy(L->hd, s_cur_hd, sizeof L->hd);
+        L->clut = clut; L->tp = tp; L->tw = tw_bits(); memcpy(L->hd, s_cur_hd, sizeof L->hd); L->rise = ht_lay_rise();
         s_nlay++;
         memset(s_cur_hd, 0, sizeof s_cur_hd);
         HwV c[2] = { { x, y, 0, 0, 0, 0, 0 }, { x + w - 1, y + h - 1, 0, 0, 0, 0, 0 } };
@@ -1132,6 +1142,15 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     u32 info[4] = { (tp & 0x1FF) | (flags << 16), clut & 0xFFFF, tw_bits(),
                     (u32)lu0 | ((u32)lv0 << 8) | ((u32)lu1 << 16) | ((u32)lv1 << 24) };
     float x0 = (float)x, y0 = (float)y, x1 = (float)(x + w), y1 = (float)(y + h);
+    if (textured && !text && s_nle && w <= 16 && h <= 16) {   /* a mark right after a laid line */
+        for (int k = 0, n = s_nle < 128 ? s_nle : 128; k < n; k++)
+            if (x >= s_le[k].end - 1 && x <= s_le[k].end + 1 && y >= s_le[k].y && y + h <= s_le[k].y + s_le[k].h + 2) {
+                float d = s_le[k].pen - (float)s_le[k].end;   /* (and as high as the HD letters sit) */
+                x0 += d; x1 += d; y0 -= s_le[k].rise; y1 -= s_le[k].rise;
+                if (getenv("BRIG_HD_TRACE")) rt_log("[lay] mark at %d,%d follows its line: %+.2f, %+.2f", x, y, d, -s_le[k].rise);
+                break;
+            }
+    }
     Vert *o = alloc_verts(6);
     put_vert(&o[0], x0, y0, r, g, b, ul, vt, info);
     put_vert(&o[1], x1, y0, r, g, b, ur, vt, info);
@@ -1329,7 +1348,7 @@ int hw_display_is_wide(void) { return s_last_wide; }
 int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
     if (!ready()) return 0;
     flush();
-    s_ll.on = 0;
+    s_ll.on = 0; s_nle = 0;
     int was_wide = s_last_wide;
     s_last_wide = 0;
     extern int g_ws_screen;   /* widescreen.c: this screen draws past its 320 pixels */

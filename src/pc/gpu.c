@@ -14,6 +14,12 @@ extern int g_ws_mask_y;
 int ws_battle_extra(void);   /* widescreen.c */
 void ws_rune_bg(void);   /* widescreen.c */
 void ws_bg_screen(void); /* widescreen.c: a full-screen background was drawn */
+void ws_other_draw(void);  /* widescreen.c: something else drawn into a display buffer */
+int ws_rune_screen(void);  /* widescreen.c: the rune picture is on screen */
+/* drawing goes into a display buffer (not a texture made off screen) */
+static int ws_buf_area(void) {
+    return g_gpu.area_x0 == 0 && g_gpu.area_x1 >= 319 && g_gpu.area_y0 % 240 == 0 && g_gpu.area_y1 < 480;
+}
 /* cut a line to x 0..319 (colours follow); 0: nothing left */
 static int ws_clip_line(HwV *a, HwV *b) {
     if (a->x > b->x) { HwV t = *a; *a = *b; *b = t; }
@@ -340,6 +346,7 @@ void gpu_gp0_packet(const u32 *w, int n) {
         if (g_hw_on && g_ws_extra && x == 0 && ww >= 320 && hh >= 240 && y % 240 == 0 && (c & 0x7FFF)) ws_bg_screen();
         return;
     }
+    if (op >= 0x20 && op < 0x60 && g_hw_on && g_ws_extra && ws_buf_area()) ws_other_draw();
     if (op >= 0x20 && op < 0x40) {
         int quad = (op >> 3) & 1, gour = (op >> 4) & 1, tex = (op >> 2) & 1, semi = (op >> 1) & 1, raw = op & 1;
         int nv = quad ? 4 : 3;
@@ -456,9 +463,19 @@ void gpu_gp0_packet(const u32 *w, int n) {
             hw_rect(-128, y, 128, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, u, v, clut);
         }
         /* the rune picture, whole (240 rows from v 0) or a band of it at its own rows */
-        if (g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && v + hh <= 240 && y % 240 == v &&
-            ((x == 0 && ww == 256 && u == 0) || (x == 256 && ww == 64 && u == 0)))
-            rune_bg_sides(x, y - v, ww, w[0], raw, semi, u, clut, v, hh);
+        int rune = g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && v + hh <= 240 && y % 240 == v &&
+                   ((x == 0 && ww == 256 && u == 0) || (x == 256 && ww == 64 && u == 0));
+        if (rune) rune_bg_sides(x, y - v, ww, w[0], raw, semi, u, clut, v, hh);
+        /* a plain rectangle over a whole display buffer: a fade over the picture (the loading screen before
+         * a battle darkens its rune picture so, frame by frame). On the rune picture it covers the sides
+         * too, or they stayed lit while the middle went dark */
+        int fade = !tex && x == 0 && y % 240 == 0 && ww >= 320 && hh >= 240;
+        if (g_hw_on && g_ws_extra && fade && ws_rune_screen()) {
+            int E = g_ws_extra;
+            hw_rect(-E, y, E, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, 0, raw, semi, 0, 0, 0);
+            hw_rect(320, y, E, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, 0, raw, semi, 0, 0, 0);
+        }
+        if (g_hw_on && g_ws_extra && !rune && !fade && ws_buf_area()) ws_other_draw();
         /* a 320x240 picture in that same VRAM slot drawn as thin rows, each moved a few pixels (the
          * prologue's burning castle, a heat shimmer): its sides are made from the picture (gpu_hw.c) */
         if (g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && hh <= 16 && u == 0 && y % 240 == v &&

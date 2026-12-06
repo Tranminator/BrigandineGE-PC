@@ -1219,8 +1219,12 @@ void hw_pic_strip(int x, int w, u32 tpage, u32 clut) {
     else { s_strip_rx = x; s_strip_rtp = (int)(tpage & 0x1FF); }
     s_strip_clut = (int)clut;
 }
+void ws_other_draw(void);   /* widescreen.c */
+/* a write into the display buffers (an upload, a fill, a copy) changes the picture there */
+static void ws_note_write(int x, int y, int w, int h) { if (x < WS_BUF_W && y < WS_BUF_H && w * h > 16) ws_other_draw(); }
 void hw_upload(int x, int y, int w, int h) {
     if (!ready()) return;
+    ws_note_write(x, y, w, h);
     lay_emit();
     /* a whole 320x240 picture uploaded into a display buffer: an event picture (side fill below) */
     if (x == 0 && w == 320 && h == 240 && (y == 0 || y == 240)) {
@@ -1252,6 +1256,7 @@ void hw_upload(int x, int y, int w, int h) {
 
 void hw_fill(int x, int y, int w, int h, u16 c) {
     if (!ready()) return;
+    ws_note_write(x, y, w, h);
     flush();
     Rc r = rc_make(x, y, w, h);
     list_add(&s_dirty, r);
@@ -1277,6 +1282,7 @@ void hw_fill(int x, int y, int w, int h, u16 c) {
 
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     if (!ready()) return;
+    ws_note_write(dx, dy, w, h);
     flush();
     Rc d = rc_make(dx, dy, w, h);
     list_add(&s_dirty, d);

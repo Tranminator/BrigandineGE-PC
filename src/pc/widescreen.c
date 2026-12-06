@@ -28,6 +28,11 @@ int g_ws_screen;                   /* this frame's screen draws past its 320 pix
 int g_ws_clear_sides;
 int g_ws_clip_ui;                  /* sprites and lines are cut at the 320 pixels (gpu.c) */              /* ... and never clears its buffer: the sides are cleared (gpu_hw.c) */
 static int s_map_wide;             /* ... and it is a map (strategy / battle): view, camera, pointer widened */
+/* the rune picture stays on screen with nothing drawn over it: the loading screen before a battle draws
+ * it (and the castle's name) a few frames, then only darkens it while the battle loads; shown 4:3 after
+ * the first frames, its circle was cut at the right edge and its dark surroundings ended at the 4:3 sides */
+static int s_rune_hold;
+static int s_other_draws;          /* other things drawn into a display buffer this frame (ws_other_draw) */
 static unsigned s_rune_seen = 0x80000000u, s_bg_seen = 0x80000000u, s_terr_poly_seen = 0x80000000u;
 static int s_terr_polys;           /* terrain polygons drawn this frame (ws_terrain_poly) */
 int g_ws_mask_y;                   /* > 0: the wide battle map; its panel starts 2 lines above (gpu.c) */
@@ -109,10 +114,13 @@ void ws_frame(void) {
     set_tile_clip(battle ? g_ws_extra : 0);
     /* menu screens on the rune stone background: shown wide, the stone drawn on to the sides (gpu.c);
      * the maps' view rectangle, camera and pointer stay as they are */
-    g_ws_screen = s_map_wide || (g_ws_extra && (s_vb - s_rune_seen <= 2 || s_vb - s_bg_seen <= 2));
+    if (s_vb - s_rune_seen <= 1) s_rune_hold = 1;          /* drawn the last frame */
+    else if (s_other_draws || !g_ws_extra) s_rune_hold = 0; /* something else drawn: another screen */
+    s_other_draws = 0;
+    g_ws_screen = s_map_wide || (g_ws_extra && (s_vb - s_rune_seen <= 2 || s_rune_hold || s_vb - s_bg_seen <= 2));
     /* a screen whose background covers the wide sides by itself (SELECT RULER, DOMAIN): what else it
      * draws past the 320 pixels is UI parked off screen (the previous ruler's text box): cut at 320 */
-    g_ws_clip_ui = g_ws_extra && !s_map_wide && s_vb - s_bg_seen <= 2 && s_vb - s_rune_seen > 2;
+    g_ws_clip_ui = g_ws_extra && !s_map_wide && s_vb - s_bg_seen <= 2 && s_vb - s_rune_seen > 2 && !s_rune_hold;
     /* the world map flown over before a new game ("Forsena, a land of powerful runes..."): overlay 5
      * draws the strategy map's terrain itself (not through 800C3D58 / DivideFT4), the whole mesh,
      * far past the 320 pixels: shown wide as it is */
@@ -135,6 +143,11 @@ void ws_state_loaded(unsigned ovl_before) {
 
 /* gpu.c: the rune stone menu background (two raw sprites, 256x240 at x 0 and 64x240 at x 256) was drawn */
 void ws_rune_bg(void) { s_rune_seen = s_vb; }
+/* gpu.c / gpu_hw.c: something other than the rune picture (or a fade over the whole picture) was drawn
+ * into a display buffer this frame */
+void ws_other_draw(void) { s_other_draws++; }
+/* the rune picture is on screen: drawn just now, or drawn before and nothing else drawn since */
+int ws_rune_screen(void) { return g_ws_extra && (s_vb - s_rune_seen <= 2 || s_rune_hold); }
 
 /* gpu.c: a textured quad with a strategy map terrain CLUT (VRAM rows 144..159) that reaches past
  * the 320 pixels was drawn; enough of them in a frame: the terrain mesh is on screen */

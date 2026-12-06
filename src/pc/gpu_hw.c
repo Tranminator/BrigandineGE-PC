@@ -1145,7 +1145,11 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     if (textured && !text && s_nle && w <= 16 && h <= 16) {   /* a mark right after a laid line */
         for (int k = 0, n = s_nle < 128 ? s_nle : 128; k < n; k++)
             if (x >= s_le[k].end - 1 && x <= s_le[k].end + 1 && y >= s_le[k].y && y + h <= s_le[k].y + s_le[k].h + 2) {
-                float d = s_le[k].pen - (float)s_le[k].end;   /* (and as high as the HD letters sit) */
+                /* (and as high as the HD letters sit; a pixel further off than the game's: its 1 px gap
+                 * looked tight against the fuller HD letters. BRIG_HD_MARK_GAP: the extra, game px) */
+                static float extra = -1;
+                if (extra < 0) { const char *e = getenv("BRIG_HD_MARK_GAP"); extra = e ? (float)atof(e) : 1.0f; if (extra < 0) extra = 0; }
+                float d = s_le[k].pen - (float)s_le[k].end + extra;
                 x0 += d; x1 += d; y0 -= s_le[k].rise; y1 -= s_le[k].rise;
                 if (getenv("BRIG_HD_TRACE")) rt_log("[lay] mark at %d,%d follows its line: %+.2f, %+.2f", x, y, d, -s_le[k].rise);
                 break;

@@ -165,6 +165,7 @@ static void voice_set_pitch(Voice *v, int bend14) {
 /* Start every tone of the program that covers `note`. Returns first voice index or -1. */
 static int key_on(int vab, int prog, int tone_only, int note, int fine, float vl, float vr, int owner, int ch, int bend14) {
     if (vab < 0 || vab >= NVABS || !g_vab[vab].used || prog < 0 || prog > 127) return -1;
+    if (g_vab[vab].base >= SPU_RAM_SIZE) return -1;   /* a bank given no SPU room: silent */
     Vab *vb = &g_vab[vab];
     const u8 *pa = prog_atr(vb, prog);
     int ntones = pa[0], pmvol = pa[1], pmpan = pa[4];
@@ -540,14 +541,19 @@ static u32 spu_alloc(u32 size, int self) {
     for (;;) {
         u32 next = at;
         for (int i = 0; i < NVABS; i++) {
-            if (i == self || !g_vab[i].used) continue;
+            if (i == self || !g_vab[i].used || g_vab[i].base >= SPU_RAM_SIZE) continue;
             u32 b = g_vab[i].base, e = b + vab_size(&g_vab[i]);
             if (b < at + size && e > at && e > next) next = (e + 15) & ~15u;   /* overlaps: past it */
         }
         if (next == at) break;
         at = next;
     }
-    if (at + size > SPU_RAM_SIZE) { rt_log("SPU RAM full (%u bytes wanted): bank laid at the bottom", size); at = 0x1010; }
+    /* no gap fits: the bank gets no room (SPU_RAM_SIZE marks it) and stays silent, rather than being
+     * laid over another bank still open (the music's) */
+    u32 top = SPU_RAM_SIZE;
+    const char *lim = getenv("BRIG_SPU_LIMIT");   /* debug: pretend SPU RAM ends here (hex), to test it full */
+    if (lim) { u32 l = (u32)strtoul(lim, NULL, 16); if (l > 0x1010 && l < top) top = l; }
+    if (at + size > top) { rt_log("SPU RAM full (%u bytes wanted): bank left silent", size); at = SPU_RAM_SIZE; }
     return at;
 }
 int spu_vab_open(u32 vh, u32 vb, int want_id) {
@@ -568,12 +574,13 @@ int spu_vab_open(u32 vh, u32 vb, int want_id) {
     for (int p = 0; p < 128; p++) v->tone_block[p] = (v->hdr[32 + p * 16] > 0 && k < ps) ? k++ : -1;
     u32 total = vab_size(v);
     v->base = spu_alloc(total, id);
-    memcpy(g_spu_ram + v->base, ram_ptr(vb), total);
+    /* with no room the game still gets its bank (an id, as on success); its notes are not played */
+    if (v->base < SPU_RAM_SIZE) memcpy(g_spu_ram + v->base, ram_ptr(vb), total);
     const u16 *vt = (const u16 *)(v->hdr + 32 + 128 * 16 + ps * 512);
     u32 off = v->base;
     v->vag_off[0] = off;
     for (int i = 1; i < 256; i++) { v->vag_off[i] = off; off += (u32)vt[i] * 8; }
-    if (off > g_spu_alloc) g_spu_alloc = (off + 15) & ~15u;
+    if (v->base < SPU_RAM_SIZE && off > g_spu_alloc) g_spu_alloc = (off + 15) & ~15u;
     v->used = 1;
     if (getenv("BRIG_SNDTRACE")) rt_log("[snd] bank %d samples at SPU %05X..%05X", id, v->base, v->base + total);   /* debug */
     audio_unlock();

@@ -524,6 +524,32 @@ void spu_render(s32 *mix, int frames, int rate) {
 }
 
 /* ------------------------------------------------------------------ API (game thread) */
+/* a bank's samples, bytes (its VAG size table, in 8-byte units) */
+static u32 vab_size(const Vab *v) {
+    const u16 *vt = (const u16 *)(v->hdr + 32 + 128 * 16 + v->ps * 512);
+    u32 total = 0;
+    for (int i = 1; i < 256; i++) total += (u32)vt[i] * 8;
+    return total;
+}
+/* SPU RAM for a bank: the first gap between the open banks big enough (a closed bank's room taken
+ * again, as libsnd's SpuMalloc does). Taking room only after the last one, a battle that opens and
+ * closes a bank of effects at each blow ran out, started again at the bottom and wrote over the
+ * music's bank still open (its first instruments sounded as noise, the battle theme drowned) */
+static u32 spu_alloc(u32 size, int self) {
+    u32 at = 0x1010;
+    for (;;) {
+        u32 next = at;
+        for (int i = 0; i < NVABS; i++) {
+            if (i == self || !g_vab[i].used) continue;
+            u32 b = g_vab[i].base, e = b + vab_size(&g_vab[i]);
+            if (b < at + size && e > at && e > next) next = (e + 15) & ~15u;   /* overlaps: past it */
+        }
+        if (next == at) break;
+        at = next;
+    }
+    if (at + size > SPU_RAM_SIZE) { rt_log("SPU RAM full (%u bytes wanted): bank laid at the bottom", size); at = 0x1010; }
+    return at;
+}
 int spu_vab_open(u32 vh, u32 vb, int want_id) {
     if (rd32(vh) != 0x56414270u) { rt_log("SsVabTransfer: bad VAB header at %08X", vh); return -1; }
     audio_lock();
@@ -540,17 +566,16 @@ int spu_vab_open(u32 vh, u32 vb, int want_id) {
     if (!v->mpan) v->mpan = 64;
     int k = 0;
     for (int p = 0; p < 128; p++) v->tone_block[p] = (v->hdr[32 + p * 16] > 0 && k < ps) ? k++ : -1;
-    const u16 *vt = (const u16 *)(v->hdr + 32 + 128 * 16 + ps * 512);
-    u32 total = 0;
-    for (int i = 1; i < 256; i++) total += (u32)vt[i] * 8;
-    v->base = g_spu_alloc;
-    if (v->base + total > SPU_RAM_SIZE) { rt_log("SPU RAM full, resetting allocator"); v->base = g_spu_alloc = 0x1010; }
+    u32 total = vab_size(v);
+    v->base = spu_alloc(total, id);
     memcpy(g_spu_ram + v->base, ram_ptr(vb), total);
+    const u16 *vt = (const u16 *)(v->hdr + 32 + 128 * 16 + ps * 512);
     u32 off = v->base;
     v->vag_off[0] = off;
     for (int i = 1; i < 256; i++) { v->vag_off[i] = off; off += (u32)vt[i] * 8; }
-    g_spu_alloc = (off + 15) & ~15u;
+    if (off > g_spu_alloc) g_spu_alloc = (off + 15) & ~15u;
     v->used = 1;
+    if (getenv("BRIG_SNDTRACE")) rt_log("[snd] bank %d samples at SPU %05X..%05X", id, v->base, v->base + total);   /* debug */
     audio_unlock();
     return id;
 }
@@ -558,10 +583,11 @@ int spu_vab_open(u32 vh, u32 vb, int want_id) {
 void spu_vab_close(int id) {
     if (id < 0 || id >= NVABS || !g_vab[id].used) return;
     audio_lock();
-    for (int i = 0; i < NVOICES; i++) g_voice[i].active = 0;
+    /* its own voices stop (their samples' room may be taken again); the others, the music's, play on */
+    u32 b = g_vab[id].base, e = b + vab_size(&g_vab[id]);
+    for (int i = 0; i < NVOICES; i++) if (g_voice[i].active && g_voice[i].addr >= b && g_voice[i].addr < e) g_voice[i].active = 0;
     free(g_vab[id].hdr);
     memset(&g_vab[id], 0, sizeof g_vab[id]);
-    /* simple allocator: when every bank is closed, reclaim SPU RAM */
     int any = 0;
     for (int i = 0; i < NVABS; i++) any |= g_vab[i].used;
     if (!any) g_spu_alloc = 0x1010;

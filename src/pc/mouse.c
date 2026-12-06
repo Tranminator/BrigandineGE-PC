@@ -160,6 +160,16 @@ void hook_f_main_80021EB8(Ctx *c) {
     s_list_seen = s_frame;
     if (getenv("BRIG_MOUSE_TRACE2")) rt_log("[mouse] list hook %u count %d vis %d", s_frame, (s32)c->r[4], (s32)c->r[5]);
 }
+/* battle deploy list (battle overlay func 800BEC9C, "Iscalio Deploys! (Up To 3 Units)" before a
+ * battle): per frame; the list's variables and window are the generic list's (state 2 = choosing),
+ * its own loop (no 80021EB8). a1 = knights it may show, at most the knights there (0x800A690C) */
+static unsigned s_dep_seen = 0x80000000u;
+static int s_dep_count;
+void hook_f_ov2_800BEC9C(Ctx *c) {
+    s_dep_seen = s_frame;
+    s_dep_count = (s32)c->r[5];
+    if (getenv("BRIG_MOUSE_TRACE2")) rt_log("[mouse] deploy hook %u a0 %d a1 %d knights %d", s_frame, (s32)c->r[4], (s32)c->r[5], (s32)rd32(0x800A690Cu));
+}
 /* Organize squad grid (strategy overlay func 800CDB1C, CLASS / EQUIP / ...): the game keeps a pixel
  * cursor (x = 42 * column, column 0 = leader; y = row pitch * row) and derives the unit from it.
  * Rows: knights (pitch 44, 3 visible), or the monster stock (pitch 40). The quill is drawn at
@@ -346,7 +356,7 @@ typedef struct {
     u32 idx, top, redraw;        /* index / first visible row variables (top 0 = never scrolls) */
     int count, vis;              /* items, visible rows */
     double x, y, w, pitch;       /* first row's box, row pitch */
-    int kind;                    /* 1 generic, 2 troop picker, 3 summon, 4 unit list, 5 memory card files, 6 small menu, 7 title */
+    int kind;                    /* 1 generic, 2 troop picker, 3 summon, 4 unit list, 5 memory card files, 6 small menu, 7 title, 8 deploy */
     int rel;                     /* idx / top are s16 and idx holds the visible row, 1-based (unit list) */
     int pad_scroll;              /* total unknown: pick among the visible rows, scroll with Up / Down */
 } ListDesc;
@@ -388,6 +398,14 @@ static int list_active(void) {
     if (s_frame - s_list_seen <= 2 && s_list_count > 0) {
         L->top = RAM_LIST_TOP; L->redraw = RAM_LIST_REDRAW;
         L->count = s_list_count; L->vis = (s32)rd32(RAM_LIST_VIS); L->kind = 1;
+        return 1;
+    }
+    if (rd32(OVL_ID_ADDR) == 6 && s_frame - s_dep_seen <= 3 && s_dep_count > 0) {   /* battle deploy list */
+        int n = s_dep_count, k = (s32)rd32(RAM_KNIGHTS), vis = (s32)rd32(RAM_LIST_VIS);
+        if (k > 0 && k < n) n = k;
+        if (vis < 1 || vis > n) vis = n;
+        L->top = RAM_LIST_TOP; L->redraw = 0; L->count = n; L->vis = vis; L->kind = 8;
+        L->pad_scroll = n > vis;                   /* more knights than rows: the game scrolls (Up / Down) */
         return 1;
     }
     if (s_frame - s_small_seen <= 2 && s_small_count > 0 && s_small_count <= 16) {
@@ -689,6 +707,21 @@ void mouse_update(void) {
     update_capture();
     if (!g_settings.mouse) return;
     s_frame++;
+    {   /* debug: BRIG_MOUSE_INPUT="frame:x,y[,c],..." puts the OS pointer at display pixel (x, y) at that
+         * mouse_update call (c: and clicks the left button there), for tests */
+        static const char *mi; static int mi_init;
+        if (!mi_init) { mi_init = 1; mi = getenv("BRIG_MOUSE_INPUT"); }
+        for (const char *p = mi; p && *p; ) {
+            unsigned f = (unsigned)strtoul(p, (char **)&p, 10);
+            double x = 0, y = 0; int click = 0;
+            if (*p == ':') x = strtod(p + 1, (char **)&p);
+            if (*p == ',') y = strtod(p + 1, (char **)&p);
+            if (*p == ',' && p[1] == 'c') { click = 1; p += 2; }
+            if (f == s_frame) { s_vx = x; s_vy = y; s_abs = 1; s_moved = 1; if (click) s_left++; rt_log("[mouse] input %u: %.0f,%.0f%s", f, x, y, click ? " click" : ""); }
+            while (*p && *p != ',') p++;
+            if (*p == ',') p++;
+        }
+    }
     if (!s_left_held || !g_settings.mouse) s_ff_bits = 0;
     /* movement is taken every frame; whatever arrives while busy is dropped, never replayed later */
     double mvx = s_acc_x, mvy = s_acc_y;

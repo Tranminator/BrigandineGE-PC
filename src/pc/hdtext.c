@@ -975,6 +975,10 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
             /* a row narrowed to fit its cells: the figures squeezed whole, their stems narrowed with
              * them (thickened back to the font's weight, the counters of a 0, 4, 6, 8, 9 closed up) */
             if (fit && s_fit.sx < 1) rx = (want - stem * wfac / s_fit.sx) * 0.5f * s_fit.sx;
+            /* a wide letter narrowed to fit its cell ('W', 'M', 'm', 'w' in the 8-pixel cells): squeezed
+             * whole too. Thickened back to the font's weight, its strokes crowded the narrow cell: a 'W'
+             * much bolder than the letters around it */
+            if (lay && f->wfac > 0 && wfac < f->wfac * 0.99f) rx = (want - stem * f->wfac) * 0.5f * (wfac / f->wfac);
             arx = (int)lrintf(rx * K); ary = (int)lrintf(ry * K);
             cov = morph(cov, CPW, CPH, arx, ary);
         }

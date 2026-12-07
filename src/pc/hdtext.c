@@ -736,23 +736,25 @@ static u8 *embolden(u8 *cov, int PW, int PH, int rad) {
 }
 /* coverage made bolder (r > 0) or thinner (r < 0) by |rx| HD pixels on each side, and bolder by ry
  * above and below (a max / min over a row span, then a max over a column span) */
-static u8 *morph(u8 *cov, int PW, int PH, int rx, int ry) {
-    if (!rx && ry < 1) return cov;
+/* strokes thickened (xl / xr: pixels added on the left / right, yt / yb: above / below) or, with xl < 0,
+ * thinned by -xl on both sides */
+static u8 *morph(u8 *cov, int PW, int PH, int xl, int xr, int yt, int yb) {
+    if (!xl && !xr && !yt && !yb) return cov;
     u8 *d = (u8 *)malloc((size_t)PW * PH);
-    int ax = rx < 0 ? -rx : rx;
+    int thin = xl < 0, d0 = thin ? xl : -xr, d1 = thin ? -xl : xl;   /* a pixel takes the max (min) of X + d0 .. X + d1 */
     for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
         int m = cov[Y * PW + X];
-        for (int dx = -ax; dx <= ax; dx++) {
+        for (int dx = d0; dx <= d1; dx++) {
             int xx = X + dx, v = xx >= 0 && xx < PW ? cov[Y * PW + xx] : 0;
-            if (rx > 0 ? v > m : v < m) m = v;
+            if (!thin ? v > m : v < m) m = v;
         }
         d[Y * PW + X] = (u8)m;
     }
-    if (ry > 0) {
+    if (yt > 0 || yb > 0) {
         u8 *e = (u8 *)malloc((size_t)PW * PH);
         for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
             int m = 0;
-            for (int dy = -ry; dy <= ry; dy++) { int yy = Y + dy; if (yy >= 0 && yy < PH && d[yy * PW + X] > m) m = d[yy * PW + X]; }
+            for (int dy = -yb; dy <= yt; dy++) { int yy = Y + dy; if (yy >= 0 && yy < PH && d[yy * PW + X] > m) m = d[yy * PW + X]; }
             e[Y * PW + X] = (u8)m;
         }
         free(d); d = e;
@@ -948,7 +950,7 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     }
     int fit = s_fit.on && !lay && t == 0;
     if (fit) { em *= s_fit.sy; wfac *= s_fit.sx; }
-    int arx = 0, ary = 0, ash = 0, adv = 0;   /* (the final draw's thickening and move, for the audit) */
+    int mxl = 0, mxr = 0, myt = 0, myb = 0, ash = 0, adv = 0;   /* (the final draw's thickening on each side and move, for the audit) */
     /* a character drawn in its cell is drawn on a canvas MP cells bigger each way: measured whole (not
      * as its cell cuts it: a row fitted to the cut figures still lost the outline of a 2, 3, 5, 7), then
      * moved in and cut to its cell */
@@ -979,8 +981,16 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
              * whole too. Thickened back to the font's weight, its strokes crowded the narrow cell: a 'W'
              * much bolder than the letters around it */
             if (lay && f->wfac > 0 && wfac < f->wfac * 0.99f) rx = (want - stem * f->wfac) * 0.5f * (wfac / f->wfac);
-            arx = (int)lrintf(rx * K); ary = (int)lrintf(ry * K);
-            cov = morph(cov, CPW, CPH, arx, ary);
+            /* the pixels added, both sides together, rounded up: a stroke is never thinner than the weight
+             * wanted (the game's 1-pixel strokes: rounded to the nearest pixel on each side, a stroke came
+             * out up to a pixel short of one native pixel, and the game's shadow, cast one native pixel
+             * off, left a line of the background between a stroke and its shadow). The odd pixel goes
+             * right / below (the side the shadows fall) */
+            int tx = rx > 0 ? (int)ceilf(2 * rx * K - 0.05f) : 0, ty = ry > 0 ? (int)ceilf(2 * ry * K - 0.05f) : 0;
+            if (rx < 0) mxl = mxr = -(int)lrintf(-rx * K);   /* (thinned: as before) */
+            else { mxl = tx / 2; mxr = tx - mxl; }
+            myt = ty / 2; myb = ty - myt;
+            cov = morph(cov, CPW, CPH, mxl, rx < 0 ? 0 : mxr, myt, myb);
         }
         if (!incell) break;
         int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);   /* (cell pixels: may lie outside it) */
@@ -1014,7 +1024,7 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
         kanji_hd_set_slant(lean, base + P - 0.36f * em);
         kanji_hd_draw(u, K, W + 2 * P, h + 2 * P, cx + P, base + P, em, wfac, 1e9f, light, big);
         kanji_hd_set_slant(0, 0);
-        if (t == 0) big = morph(big, BW, BH, arx, ary);
+        if (t == 0) big = morph(big, BW, BH, mxl, mxl < 0 ? 0 : mxr, myt, myb);
         if (ash || adv) {
             u8 *m = (u8 *)calloc((size_t)BW * BH, 1);
             for (int Y = 0; Y < BH; Y++) for (int X = 0; X < BW; X++) {

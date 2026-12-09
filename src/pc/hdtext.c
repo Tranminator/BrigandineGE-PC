@@ -805,6 +805,25 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
     int kc[5][16], kn[5] = {0};
     for (int c = 1; c < 16; c++) if (r->cnt[c] && r->kind[c] >= 1 && r->kind[c] <= 4) kc[r->kind[c]][kn[r->kind[c]]++] = c;
     Ring ring; int ring_ok = kn[3] ? ring_init(&ring, cov, PW, PH, K) : 0;
+    /* the quadrant shadow (kind 4): the fill cast along the diagonal, every move of up to one native pixel
+     * each way within QW% of a native pixel of the diagonal. Cast as three copies (right, down and both)
+     * a slanted stroke's right copy and down copy fell on its two sides: a '\\' (the leg of a 'k') had
+     * two shadows, and the line of background between them read as a gap. Never past one native pixel:
+     * the cell keeps room for that much (a longer shadow was cut flat at the cell's side) */
+    static int qband = -1, qw = 80;
+    if (qband < 0) {   /* debug: BRIG_HD_QSHADOW=0 the three copies; BRIG_HD_QSHADOW_W=<0..100> the band's width */
+        const char *e = getenv("BRIG_HD_QSHADOW"); qband = e ? atoi(e) != 0 : 1;
+        if ((e = getenv("BRIG_HD_QSHADOW_W"))) { qw = atoi(e); if (qw < 0) qw = 0; if (qw > 100) qw = 100; }
+    }
+    int Wd = (K * qw + 50) / 100, *sat = NULL;
+    if (kn[4] && qband) {   /* (the glyph's summed area: sat[(y) * (PW + 1) + x] = its pixels above and left of x, y) */
+        sat = (int *)calloc((size_t)(PW + 1) * (PH + 1), sizeof(int));
+        for (int Y = 0; Y < PH; Y++) for (int X = 0, row = 0; X < PW; X++) {
+            row += G(X, Y);
+            sat[(size_t)(Y + 1) * (PW + 1) + X + 1] = sat[(size_t)Y * (PW + 1) + X + 1] + row;
+        }
+    }
+    #define SA(x, y) sat[(size_t)(y) * (PW + 1) + (x)]
     for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
         int v = 0;
         if (G(X, Y)) {
@@ -813,8 +832,20 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
             for (int i = 0; i < kn[1]; i++) { int c = kc[1][i]; if (!G(X - r->kdx[c] * K / 2, Y - r->kdy[c] * K / 2)) { v = c; break; } }
         } else {
             for (int i = 0; i < kn[2]; i++) { int c = kc[2][i]; if (G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; } }
-            for (int i = 0; i < kn[4] && !v; i++) { int c = kc[4][i];
-                if (G(X - r->kdx[c] * K, Y) || G(X, Y - r->kdy[c] * K) || G(X - r->kdx[c] * K, Y - r->kdy[c] * K)) { v = c; break; } }
+            for (int i = 0; i < kn[4] && !v; i++) { int c = kc[4][i], sx = r->kdx[c], sy = r->kdy[c];
+                if (!qband) {   /* (BRIG_HD_QSHADOW=0: the fill moved right, down and both by one native pixel) */
+                    if (G(X - sx * K, Y) || G(X, Y - sy * K) || G(X - sx * K, Y - sy * K)) { v = c; break; }
+                    continue;
+                }
+                /* any glyph in the native pixel's square behind (summed: most pixels have none) */
+                int ax = sx > 0 ? X - K : X, ay = sy > 0 ? Y - K : Y, bx = ax + K + 1, by = ay + K + 1;
+                if (ax < 0) ax = 0; if (ay < 0) ay = 0; if (bx > PW) bx = PW; if (by > PH) by = PH;
+                if (ax >= bx || ay >= by || !(SA(bx, by) - SA(ax, by) - SA(bx, ay) + SA(ax, ay))) continue;
+                int hit = 0;
+                for (int dy = 0; dy <= K && !hit; dy++) for (int dx = dy > Wd ? dy - Wd : 0; dx <= K && dx <= dy + Wd && !hit; dx++)
+                    if (dx | dy) hit = G(X - sx * dx, Y - sy * dy);
+                if (hit) { v = c; break; }
+            }
             if (!v && kn[3]) {   /* within one native pixel of the glyph (every ring colour asks the same) */
                 int hit = 0;
                 if (ring_ok) hit = ring_hit(&ring, X, Y);
@@ -826,6 +857,8 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
         if (v || !keep) out[(size_t)Y * ostride + X] = (u8)v;
     }
     if (ring_ok) free(ring.P);
+    free(sat);
+    #undef SA
     #undef G
 }
 

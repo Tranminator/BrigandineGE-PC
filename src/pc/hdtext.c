@@ -1278,9 +1278,11 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
     { "Mana", 256, 152, 23, 10 }, { "Hp.", 288, 152, 14, 10 }, { "Mp.", 304, 152, 14, 10 }, { "Str.", 320, 152, 16, 10 },
     { "Int.", 336, 152, 16, 10 }, { "Agi.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 22, 10 },
     { "Exp.", 414, 152, 18, 10 }, { "Rune.", 448, 152, 21, 10 }, { "Item", 256, 168, 20, 8 }, { "Action", 280, 168, 28, 8 },
-    { "Profile", 312, 168, 28, 8 }, { "Hex|MP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 448, 168, 30, 8 },
+    { "Profile", 312, 168, 28, 8 }, { "Hex|MP", 344, 168, 32, 8 }, { "MISS!", 376, 168, 25, 8 }, { "Status", 450, 168, 28, 8 },
     { "Select", 480, 168, 28, 8 }, { "Action|List", 416, 200, 43, 8 }, { "Back", 464, 200, 21, 8 }, { "Next", 488, 200, 21, 8 },
     { "EXPERT!", 416, 208, 35, 8 }, { "SKILL", 454, 208, 26, 8 }, { "Decide", 480, 208, 28, 8 },
+    /* ("Status": the game draws it from 450; the two columns before are the triangle button's edge and a
+     * blank, taken in, the HD word was spread over them and the button's edge cleared) */
     { "LV.", 304, 40, 32, 8, 1, 2, 1, 2 },   /* the level plate: its figures (5x6) are drawn 1 row below its top; the HD
                                               * "LV." 2 px right, nearer its figures (the user's eye: it looked off to the left) */
     { "ORGANIZE PHASE", 0, 0, 127, 19, 0, 0, 0, 0, 1 }, { "ATTACK PHASE", 127, 0, 126, 19, 0, 0, 0, 0, 1 },   /* the phase banners */
@@ -1520,7 +1522,7 @@ static void label_debug(const Ent *e, const u8 *px, int K) {   /* BRIG_HD_LABELD
  * game's pixel labels are (each fitted to its own ink, "Agl." with its descender came out smaller than
  * "Str.", a label with a heavier pixel or two bolder) */
 static void label_group(const Ent *e, LGroup *G) {
-    float bs[64], tp[64], iw[64], rw[64], ws[64], st[64], sl[64], ytop = 0, ybot = 0; int nb = 0, nt = 0, nw = 0, ns = 0, nsl = 0, desc_any = 0;
+    float bs[64], tp[64], iw[64], rw[64], ws[64], st[64], sl[64], ytop = 0, ybot = 0; int nb = 0, nt = 0, nw = 0, ns = 0, nsl = 0, desc_any = 0, lower = 0;
     memset(G, 0, sizeof *G);
     for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
         if (q->kind != 3 || LABELS[q->def].y != LABELS[e->def].y || LABELS[q->def].h != LABELS[e->def].h ||
@@ -1541,6 +1543,7 @@ static void label_group(const Ent *e, LGroup *G) {
         if (!run_measure(one, n, &r)) continue;
         tp[nt++] = (float)R.b[1];
         if (r.y1 > ytop) ytop = r.y1;   /* (the row's tallest letter, em units above the baseline) */
+        for (const char *c = one; *c; c++) if (*c >= 'a' && *c <= 'z') lower = 1;
         if (!strpbrk(one, "gjpqy")) { bs[nb++] = (float)(R.b[3] + 1); if (r.y0 < ybot) ybot = r.y0; }   /* (round letters dip below it) */
         else desc_any = 1;
         if (!strchr(LABELS[q->def].text, '|')) { iw[nw] = (float)(R.b[2] - R.b[0] + 1); rw[nw++] = r.x1 - r.x0; }
@@ -1548,6 +1551,13 @@ static void label_group(const Ent *e, LGroup *G) {
         sl[nsl++] = q->f->slant;
     }
     if (nt < 3 || !nb || !nw) return;
+    {   /* the font's tallest letters and its round letters' dip, whether the row has them or not: the
+         * game's pixel font is one size in every row (sized by the letters a row happened to have,
+         * "OK Cancel End", without a 'd' or 'f', came out bigger than "Decide" and "Status"). Rows in
+         * lower case: capitals and figures alone (the "TURN" banner's) are no such font */
+        Run fr;
+        if (lower && run_measure("bdfhklOo", 8, &fr)) { if (fr.y1 > ytop) ytop = fr.y1; if (fr.y0 < ybot) ybot = fr.y0; }
+    }
     float cap, nd;
     kanji_hd_vext(&cap, &nd, 1);
     G->base = medianf(bs, nb);

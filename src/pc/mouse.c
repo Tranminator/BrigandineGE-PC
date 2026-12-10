@@ -916,6 +916,13 @@ void mouse_update(void) {
             warp_os_pointer(s_grid_sx, s_grid_sy);
             s_moved = 0;
         }
+        if (s_wheel_up || s_wheel_down) {             /* wheel: one row per notch, the pad's own move */
+            int d = s_wheel_down > s_wheel_up ? 1 : -1; s_wheel_up = s_wheel_down = 0;
+            int row = (int)lround((s32)gy / g.pitch);
+            s_moved = 0;
+            if (d < 0 ? row > 0 : row < g.rows - 1) start_pulse(d > 0 ? B_DOWN : B_UP);
+            return;                                   /* the first / last row: nothing to press */
+        }
         if (s_moved && (g.scroll_addr != GRID_SCROLL || rd32(GRID_SCROLLV) == 0)) {
             double dx = abs_move ? s_vx - s_grid_sx : mvx, dy = abs_move ? s_vy - s_grid_sy : mvy;
             s_grid_sx += dx; s_grid_sy += dy;

@@ -20,20 +20,34 @@ int ws_rune_screen(void);  /* widescreen.c: the rune picture is on screen */
 static int ws_buf_area(void) {
     return g_gpu.area_x0 == 0 && g_gpu.area_x1 >= 319 && g_gpu.area_y0 % 240 == 0 && g_gpu.area_y1 < 480;
 }
-/* cut a line to x 0..319 (colours follow); 0: nothing left */
-static int ws_clip_line(HwV *a, HwV *b) {
+/* cut a line to x 0..x1 (colours follow); 0: nothing left */
+static int ws_clip_line_to(HwV *a, HwV *b, int x1) {
     if (a->x > b->x) { HwV t = *a; *a = *b; *b = t; }
-    if (b->x < 0 || a->x > 319) return 0;
+    if (b->x < 0 || a->x > x1) return 0;
     int dx = b->x - a->x;
     if (dx == 0) return 1;
     HwV A = *a, B = *b;
     if (A.x < 0) { int t = -A.x; a->x = 0; a->y = A.y + (B.y - A.y) * t / dx;
                    a->r = A.r + (B.r - A.r) * t / dx; a->g = A.g + (B.g - A.g) * t / dx; a->b = A.b + (B.b - A.b) * t / dx; }
-    if (B.x > 319) { int t = B.x - 319; b->x = 319; b->y = B.y - (B.y - A.y) * t / dx;
+    if (B.x > x1) { int t = B.x - x1; b->x = x1; b->y = B.y - (B.y - A.y) * t / dx;
                      b->r = B.r - (B.r - A.r) * t / dx; b->g = B.g - (B.g - A.g) * t / dx; b->b = B.b - (B.b - A.b) * t / dx; }
     return 1;
 }
+static int ws_clip_line(HwV *a, HwV *b) { return ws_clip_line_to(a, b, 319); }
 void ws_terrain_poly(void); /* widescreen.c: a strategy map terrain polygon past the 320 pixels was drawn */
+/* the rune stone menu screens: what the game draws left of x 0 is cut there on the wide canvas, as at
+ * 4:3. The game parks a box it is done with off screen on the left: changing a class, the old status box
+ * slides out to the left and stays at x -311..-9, whose end showed in the wide left side over the new
+ * screen. Cut at x 0 (not left out piece by piece: its letters went one by one while its frame still
+ * slid on), it leaves the screen at x 0 as at 4:3. Only the left: the menu's tabs (ORDER, CLASS,
+ * EQUIP...) and the class change's rune circle slide in from the right through the wide right side.
+ * The stone of the sides is not the game's (rune_bg_sides, hw_rect called directly), so it stays.
+ * BRIG_WS_CUT_LEFT=0 draws it all into the left side as before */
+static int ws_cut_left(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BRIG_WS_CUT_LEFT"); on = !(e && e[0] == '0'); }
+    return on && g_hw_on && g_ws_extra && ws_buf_area() && ws_rune_screen();
+}
 
 /* Wide picture, menu screens on the rune stone background: the game draws it as a 320x240 picture
  * from two raw sprites (256 wide at x 0, 64 wide at x 256). Its lit circle fades to black ~10 px
@@ -381,7 +395,20 @@ void gpu_gp0_packet(const u32 *w, int n) {
                 hv[2].y == hv[3].y && hv[2].y > hv[0].y && hv[3].x < hv[2].x && hv[0].x < hv[1].x) {
                 HwV t = hv[2]; hv[2] = hv[3]; hv[3] = t;
             }
-            hw_poly(hv, nv, gour, tex, raw, semi, tp, clut);
+            int pmn = hv[0].x, pmx = hv[0].x;
+            for (int i = 1; i < nv; i++) { if (hv[i].x < pmn) pmn = hv[i].x; if (hv[i].x > pmx) pmx = hv[i].x; }
+            int drop = 0;
+            if (pmn < 0 && ws_cut_left()) {
+                if (pmx <= 0) drop = 1;                     /* (its right edge is not drawn) */
+                else if (nv == 4 && hv[0].y == hv[1].y && hv[2].y == hv[3].y && hv[0].x == hv[2].x && hv[1].x == hv[3].x &&
+                         hv[0].u == hv[2].u && hv[1].u == hv[3].u && hv[0].x < hv[1].x) {
+                    /* an upright quad (a portrait): cut like a sprite, the texture following */
+                    int t = -hv[0].x, dx = hv[1].x - hv[0].x;
+                    hv[0].u = hv[2].u = hv[0].u + (hv[1].u - hv[0].u) * t / dx;
+                    hv[0].x = hv[2].x = 0;
+                }   /* (any other polygon reaching into the 320 pixels is drawn whole) */
+            }
+            if (!drop) hw_poly(hv, nv, gour, tex, raw, semi, tp, clut);
             /* an opaque, untextured quad over the whole screen (DOMAIN's gradient): the screen's background;
              * the renderer stretches it to the wide sides (semi-transparent ones are fades, left alone) */
             if (g_ws_extra && quad && !tex && !semi) {
@@ -427,7 +454,8 @@ void gpu_gp0_packet(const u32 *w, int n) {
                 if (g_hw_on) {
                     HwV ha = { prev.x, prev.y, prev.r, prev.g, prev.b, 0, 0 }, hb = { cur.x, cur.y, cur.r, cur.g, cur.b, 0, 0 };
                     extern int g_ws_clip_ui;
-                    if (!g_ws_clip_ui || ws_clip_line(&ha, &hb)) hw_line(ha, hb, gour, semi);
+                    if ((!g_ws_clip_ui || ws_clip_line(&ha, &hb)) && (!ws_cut_left() || ws_clip_line_to(&ha, &hb, 1 << 20)))
+                        hw_line(ha, hb, gour, semi);
                 }
                 draw_line(prev, cur, gour, semi);
             }
@@ -447,13 +475,12 @@ void gpu_gp0_packet(const u32 *w, int n) {
         else if (sz == 1) ww = hh = 1;
         else if (sz == 2) ww = hh = 8;
         else ww = hh = 16;
-        {   /* screens with UI parked past the 320 pixels: cut there, as at 4:3 */
+        {   /* screens with UI parked past the 320 pixels: cut there, as at 4:3 (rune screens: on the left) */
             extern int g_ws_clip_ui;
             int hx = x, hw = ww, hu = u;
-            if (g_hw_on && g_ws_clip_ui) {
-                if (hx < 0) { hu = g_gpu.flip_x ? hu + hx : hu - hx; hw += hx; hx = 0; }
-                if (hx + hw > 320) hw = 320 - hx;
-            }
+            int cut_r = g_hw_on && g_ws_clip_ui;
+            if ((cut_r || ws_cut_left()) && hx < 0) { hu = g_gpu.flip_x ? hu + hx : hu - hx; hw += hx; hx = 0; }
+            if (cut_r && hx + hw > 320) hw = 320 - hx;
             if (hw > 0) hw_rect(hx, y, hw, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, hu, v, clut);
         }
         /* wide battle map: the panel's stone background (128x48 tiles from x 0, in either display buffer)

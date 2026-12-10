@@ -15,6 +15,7 @@
  *   its DIVPOLYGON4 (pih = 320): that width is widened by 2E here, so the sides get their polygons
  *   too (the 4:3 picture is unchanged: the GPU clips the extra ones in VRAM). What is drawn at all comes
  *   from the view rectangle below. */
+#include <stdlib.h>
 #include "rt.h"
 #include "hle.h"
 #include "gpu_hw.h"
@@ -49,7 +50,7 @@ static int s_view_wide;            /* E written into the view rectangle (0 = ori
 static unsigned s_tiles_seen = 0x80000000u;
 static unsigned s_flat_seen = 0x80000000u;   /* the top-down view (16x16 tiles) */
 void hook_f_main_8002727C(Ctx *c) { (void)c; s_tiles_seen = s_flat_seen = s_vb; }   /* battle map tile draw */
-void hook_f_main_80027810(Ctx *c) { (void)c; if (rd32(OVL_ID_ADDR) == 6) s_tiles_seen = s_vb; }   /* the same, tilted */
+int hook_f_main_80027810(Ctx *c);   /* the same, tilted (and the strategy map's tiles: below) */
 
 /* battle map: the tile map's column clip (x min / max, s32), widened by E */
 #define RAM_TILE_CLIP_X0 0x800A68D4u
@@ -243,6 +244,51 @@ int hook_f_ov2_800B96F4(Ctx *c) {
     s32 ac = (s32)rd32(0x800A67AC);
     if (ac < xmin) { ac = xmin; wr32(0x800A67AC, (u32)ac); }
     if (xmax < ac) wr32(0x800A67AC, (u32)xmax);
+    return 1;
+}
+
+/* Map tile draw (main func 80027810, polygon mode; a1 = the map: +0 origin, +4 tile defs, +8 cells
+ * (u16, from +8, row by row), +0xC / +0xE tile width / height, +0x10 / +0x12 columns / rows; a2 = the x
+ * offset). The strategy map is 128 x 128 tiles of open sea at its sides; the game draws the columns the
+ * view rectangle covers, cut at the map's first and last column. At 4:3 the camera never shows past
+ * them. The wide picture does at the far rows (its extra pixels cover more of the map there than on
+ * the near row the camera follow is widened for): at the west side its top left corner showed nothing
+ * but the cloud layer, a light triangle. On the wide strategy map the sea goes on past the sides: after
+ * the game's draw, the same function draws a strip of WS_SEA_COLS columns each side from a map whose
+ * every row repeats that row's edge tile, moved out by its width (so its projection, cut and depth are
+ * the game's own). The strip's map lives in the low RAM the BIOS would use (the BIOS is emulated).
+ * BRIG_WS_SEA=0: as the game */
+#define WS_SEA_COLS 8
+#define WS_SEA_RAM  0x80008000u       /* the strip's map (0x14 bytes) and cells (8 + rows x WS_SEA_COLS x 2) */
+int hook_f_main_80027810(Ctx *c) {
+    u32 ovl = rd32(OVL_ID_ADDR);
+    if (ovl == 6) s_tiles_seen = s_vb;
+    static int inside, on = -1;
+    if (on < 0) { const char *e = getenv("BRIG_WS_SEA"); on = e ? atoi(e) != 0 : 1; }
+    if (inside || !on || ovl != 5 || !s_map_wide || !g_ws_extra) return 0;
+    u32 map = c->r[5];
+    s32 tw = (s16)rd16(map + 0xC), cols = (s16)rd16(map + 0x10), rows = (s16)rd16(map + 0x12);
+    u32 cells = rd32(map + 8) + 8;
+    if (tw <= 0 || cols <= WS_SEA_COLS || rows <= 0 || rows > 256 || (cells >> 24) != 0x80) return 0;
+    u32 r4 = c->r[4], r5 = c->r[5], r6 = c->r[6], r7 = c->r[7], sp = c->r[29], ra = c->r[31];
+    inside = 1;
+    f_main_80027810(c);                                /* the game's draw */
+    u32 v0 = c->r[2];
+    u32 m = WS_SEA_RAM, cs = WS_SEA_RAM + 0x20;        /* the strip's map, its cells from cs + 8 */
+    for (int w = 0; w < 0x14; w += 2) wr16(m + w, rd16(map + w));
+    wr32(m + 8, cs); wr16(m + 0x10, WS_SEA_COLS);
+    for (int side = 0; side < 2; side++) {             /* west, then east */
+        s32 edge = side ? cols - 1 : 0;
+        for (s32 y = 0; y < rows; y++) {
+            u16 t = rd16(cells + (u32)(y * cols + edge) * 2);
+            for (int k = 0; k < WS_SEA_COLS; k++) wr16(cs + 8 + (u32)(y * WS_SEA_COLS + k) * 2, t);
+        }
+        c->r[4] = r4; c->r[5] = m; c->r[7] = r7; c->r[29] = sp; c->r[31] = ra;
+        c->r[6] = (u32)((s32)r6 + (side ? -cols * tw : WS_SEA_COLS * tw));   /* strip column k at map column k - N, or cols + k */
+        f_main_80027810(c);
+    }
+    c->r[4] = r4; c->r[5] = r5; c->r[6] = r6; c->r[7] = r7; c->r[29] = sp; c->r[31] = ra; c->r[2] = v0;
+    inside = 0;
     return 1;
 }
 

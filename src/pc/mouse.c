@@ -147,6 +147,26 @@ static double s_menu_y;                    /* menu pointer, display y */
 static int s_menu_valid;
 static u32 s_confirm_addr;                 /* menu index variable the pending click is checked against */
 static unsigned s_frame;                   /* mouse_update calls */
+/* The mouse's own moves (it writes the selection) sound like the pad's: the game's cursor sound,
+ * main func 80021918 (a0 = sound 0, as its list / menu input plays on Up / Down). Played from the
+ * game's own code: the screen's hook below, the next time the game runs it. Moves made by pressing
+ * Up / Down (scrolling) already sound. Not at a list's end, where nothing moves. BRIG_MOUSE_SOUND=0
+ * keeps the mouse silent */
+void f_main_80021918(Ctx *c);
+static unsigned s_tick = 0;                /* frame + 1 of a mouse move not sounded yet */
+static void tick(void) { s_tick = s_frame + 1; }
+static void tick_play(Ctx *c) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BRIG_MOUSE_SOUND"); on = !(e && e[0] == '0'); }
+    if (!s_tick) return;
+    int fresh = s_frame + 1 - s_tick <= 2;
+    s_tick = 0;
+    if (!on || !fresh) return;
+    Ctx save = *c;
+    c->r[4] = 0;
+    f_main_80021918(c);
+    *c = save;
+}
 static unsigned s_list_seen = 0x80000000u;               /* frame the game last ran its list menu */
 static int s_list_count;                   /* items in that list */
 static double s_list_pos;                  /* list pointer, in items (index + fraction) */
@@ -156,6 +176,7 @@ static double s_list_push;                 /* pointer pushed past the visible ro
 /* the game runs its scrolling list menu this frame (hook from the recompiled function; see
  * hook_list.txt): a0 = item count, a1 = visible rows, a2 = disabled flags, a3 = x, then w, centre y */
 void hook_f_main_80021EB8(Ctx *c) {
+    tick_play(c);
     s_list_count = (s32)c->r[4];
     s_list_seen = s_frame;
     if (getenv("BRIG_MOUSE_TRACE2")) rt_log("[mouse] list hook %u count %d vis %d", s_frame, (s32)c->r[4], (s32)c->r[5]);
@@ -166,6 +187,7 @@ void hook_f_main_80021EB8(Ctx *c) {
  * with Up / Down; a1 = how many may go (the "Up To 3"), not the rows */
 static unsigned s_dep_seen = 0x80000000u;
 void hook_f_ov2_800BEC9C(Ctx *c) {
+    tick_play(c);
     s_dep_seen = s_frame;
     if (getenv("BRIG_MOUSE_TRACE2")) rt_log("[mouse] deploy hook %u a0 %d a1 %d knights %d", s_frame, (s32)c->r[4], (s32)c->r[5], (s32)rd32(0x800A690Cu));
 }
@@ -186,7 +208,7 @@ static double s_grid_sx, s_grid_sy;        /* grid pointer, display pixels */
 static int s_grid_valid;
 static double s_grid_push_x, s_grid_push_y;   /* pointer pushed past the grid edge */
 static u32 s_grid_wx = 0xFFFFFFFF, s_grid_wy = 0xFFFFFFFF;
-void hook_f_ov1_800CDB1C(Ctx *c) { (void)c; s_grid_seen = s_frame; }
+void hook_f_ov1_800CDB1C(Ctx *c) { tick_play(c); s_grid_seen = s_frame; }
 static int grid_active(void) {
     u32 m = rd32(GRID_MODE);
     return s_frame - s_grid_seen <= 2 && (m == 0 || m == 312) && rd32(OVL_ID_ADDR) == 5;
@@ -240,7 +262,7 @@ static int ul_hcol_at(double px) {    /* the column under x, else the nearest */
     return best;
 }
 static unsigned s_ul_seen = 0x80000000u;
-void hook_f_main_80049AD4(Ctx *c) { (void)c; s_ul_seen = s_frame; }
+void hook_f_main_80049AD4(Ctx *c) { tick_play(c); s_ul_seen = s_frame; }
 /* DOMAIN overview map (strategy overlay, drawn by func 800C57D8): a free box cursor, position in
  * 1/256 px (screen = X / 256 + 35, Y / 256 - 5); Circle jumps the strategy map there */
 #define RAM_DOM_X    0x800DACD0u
@@ -250,7 +272,7 @@ static unsigned s_dom_seen = 0x80000000u;
 static double s_dom_x, s_dom_y;
 static int s_dom_valid;
 static u32 s_dom_wx, s_dom_wy;
-void hook_f_ov1_800C57D8(Ctx *c) { (void)c; s_dom_seen = s_frame; }
+void hook_f_ov1_800C57D8(Ctx *c) { tick_play(c); s_dom_seen = s_frame; }
 static int dom_active(void) {
     return rd32(OVL_ID_ADDR) == 5 && s_frame - s_dom_seen <= 2 && !(rd32(RAM_FADE) & 8) && rd32(RAM_DOM_HELP) == 0;
 }
@@ -258,7 +280,7 @@ static int dom_active(void) {
  * 6 rulers (index 0x800C6B70), Circle picks */
 #define RAM_RULER_STATE 0x800C6B44u
 static unsigned s_ruler_seen = 0x80000000u;
-void hook_f_ov3_800B81EC(Ctx *c) { (void)c; s_ruler_seen = s_frame; }
+void hook_f_ov3_800B81EC(Ctx *c) { tick_play(c); s_ruler_seen = s_frame; }
 static int ruler_active(void) {
     return rd32(OVL_ID_ADDR) == TITLE_OVL && s_frame - s_ruler_seen <= 2 && rd32(RAM_RULER_STATE) == 10 && !(rd32(RAM_FADE) & 8);
 }
@@ -275,7 +297,7 @@ static unsigned s_it_seen = 0x80000000u;
 static double s_it_x, s_it_y, s_it_push;
 static int s_it_valid;
 static u32 s_it_wr;
-void hook_f_ov1_800CA034(Ctx *c) { (void)c; s_it_seen = s_frame; }
+void hook_f_ov1_800CA034(Ctx *c) { tick_play(c); s_it_seen = s_frame; }
 static int it_active(void) {
     return rd32(OVL_ID_ADDR) == 5 && s_frame - s_it_seen <= 2 && (s32)rd32(IT_COUNT) > 0
         && rd32(0x800A6910u) == 0 && !(rd32(RAM_FADE) & 8);
@@ -292,7 +314,7 @@ static unsigned s_nm_seen = 0x80000000u;
 static double s_nm_x, s_nm_y;
 static int s_nm_valid;
 static u32 s_nm_wr;
-void hook_f_ov1_800CF8A8(Ctx *c) { (void)c; s_nm_seen = s_frame; }
+void hook_f_ov1_800CF8A8(Ctx *c) { tick_play(c); s_nm_seen = s_frame; }
 static int nm_active(void) {
     return rd32(OVL_ID_ADDR) == 5 && s_frame - s_nm_seen <= 2 && !(rd32(RAM_FADE) & 8) && rd32(0x800A6938u) == 0
         && rd32(NM_PAGE) < 4;
@@ -302,17 +324,17 @@ static int nm_empty(int col, int row) { return rd8(NM_TABLE + (u32)(col + 26 * r
 #define RAM_MC_STATE 0x800A6CB4u
 #define RAM_MC_FILE  0x800A6CB0u
 static unsigned s_mc_seen = 0x80000000u;
-void hook_f_main_80045A74(Ctx *c) { (void)c; s_mc_seen = s_frame; }
+void hook_f_main_80045A74(Ctx *c) { tick_play(c); s_mc_seen = s_frame; }
 /* small menus (main func 800257F8, OPTION and its pages...): a0 = last index, index 0x800A6948, drawn
  * in the list window */
 #define RAM_SMALL_INDEX 0x800A6948u
 static unsigned s_small_seen = 0x80000000u;
 static int s_small_count;
-void hook_f_main_800257F8(Ctx *c) { s_small_seen = s_frame; s_small_count = (s32)c->r[4] + 1; }
+void hook_f_main_800257F8(Ctx *c) { tick_play(c); s_small_seen = s_frame; s_small_count = (s32)c->r[4] + 1; }
 static unsigned s_summon_seen = 0x80000000u;
 static unsigned s_menu_seen = 0x80000000u;                /* frame the game last ran its icon menu input (main 8002B940) */
-void hook_f_main_8002B940(Ctx *c) { (void)c; s_menu_seen = s_frame; }
-void hook_f_ov1_800D09A0(Ctx *c) { (void)c; s_summon_seen = s_frame; }
+void hook_f_main_8002B940(Ctx *c) { tick_play(c); s_menu_seen = s_frame; }
+void hook_f_ov1_800D09A0(Ctx *c) { tick_play(c); s_summon_seen = s_frame; }
 /* Yes / No box (main func 800219B4, args x, y, w, h): "Yes" left of the box centre, "No" right */
 #define RAM_YN_STATE 0x800A67F8u      /* 2 = taking input */
 #define RAM_YN_WIN   0x800A6804u      /* window handle */
@@ -320,7 +342,7 @@ void hook_f_ov1_800D09A0(Ctx *c) { (void)c; s_summon_seen = s_frame; }
 static unsigned s_yn_seen = 0x80000000u;
 static double s_yn_x;                 /* pointer x */
 static int s_yn_valid, s_yn_wr = -1;
-void hook_f_main_800219B4(Ctx *c) { (void)c; s_yn_seen = s_frame; }
+void hook_f_main_800219B4(Ctx *c) { tick_play(c); s_yn_seen = s_frame; }
 /* Unit status, page 2 (main func 8002F840): three lists, ATTACK (x 14, all rows), MAGIC (x 168, 8 rows,
  * scrolls) and SKILL (x 14, y 159, 3 rows, scrolls); rows 16 px from y 79, 138 px wide. The selected
  * one is only described (no action), so the pointer just picks what is described. */
@@ -335,7 +357,7 @@ static unsigned s_sp_seen = 0x80000000u;
 static double s_sp_x, s_sp_y, s_sp_push;
 static int s_sp_valid;
 static u32 s_sp_wr = 0xFFFFFFFF;
-void hook_f_main_8002F840(Ctx *c) { (void)c; s_sp_seen = s_frame; }
+void hook_f_main_8002F840(Ctx *c) { tick_play(c); s_sp_seen = s_frame; }
 static int sp_active(void) { return s_frame - s_sp_seen <= 2 && !(rd32(RAM_FADE) & 8); }
 typedef struct { double x, y; int n, vis; u32 top; } SpSect;
 static SpSect sp_sect(int k) {
@@ -439,6 +461,7 @@ static void list_select(int k) {
     int top = list_top(), nt = top;
     if (k < nt) nt = k;
     if (k > nt + L->vis - 1) nt = k - L->vis + 1;
+    if (k != list_cur()) tick();
     if (L->rel) {
         if (nt != top) wr16(L->top, (u16)nt);
         wr16(L->idx, (u16)(k - nt + 1));
@@ -845,7 +868,7 @@ void mouse_update(void) {
             if (s_menu_y < y0 + 0.5) s_menu_y = y0 + 0.5;
             if (s_menu_y > y1 + MENU_H - 0.5) s_menu_y = y1 + MENU_H - 0.5;
             int k = menu_item_row(s_menu_y);
-            if (k != cur) wr32(RAM_MENU_INDEX, (u32)k);
+            if (k != cur) { wr32(RAM_MENU_INDEX, (u32)k); tick(); }
         }
         s_moved = 0;
         if (s_left) {
@@ -955,6 +978,7 @@ void mouse_update(void) {
             u32 nx = (u32)(col * 42), ny = (u32)(s32)(row * g.pitch);
             if (nx != gx) wr32(GRID_X, nx);
             if (ny != gy) wr32(GRID_Y, ny);
+            if (nx != gx || ny != gy) tick();
             s_grid_wx = nx; s_grid_wy = ny;
             int stock = g.scroll_addr != GRID_SCROLL;
             if ((!stock && col == 6 && s_grid_push_x >= 42) || (stock && col == 0 && s_grid_push_x <= -42)) {
@@ -979,7 +1003,7 @@ void mouse_update(void) {
             if (s_yn_x < bx + 8) s_yn_x = bx + 8;
             if (s_yn_x > bx + bw - 8) s_yn_x = bx + bw - 8;
             int k = s_yn_x >= cx;
-            if (k != cur) wr32(RAM_YN_INDEX, (u32)k);
+            if (k != cur) { wr32(RAM_YN_INDEX, (u32)k); tick(); }
             s_yn_wr = k;
         }
         s_moved = 0;
@@ -1028,7 +1052,7 @@ void mouse_update(void) {
                     }
                     if (best >= 0) c = best;
                 }
-                if (c != col || r != row) { wr32(NM_COL, (u32)c); wr32(NM_ROW, (u32)r); }
+                if (c != col || r != row) { wr32(NM_COL, (u32)c); wr32(NM_ROW, (u32)r); tick(); }
                 s_nm_wr = (u32)(c << 8 | r);
             }
         }
@@ -1070,6 +1094,7 @@ void mouse_update(void) {
                 int r = top + (int)floor((s_it_y - IT_Y) / IT_H), c = s_it_x >= IT_X + IT_W;
                 if (r > rows - 1) r = rows - 1;
                 if (r * 2 + c >= n) c = 0;            /* odd count: the last row has one item */
+                if ((u32)(top << 20 | r << 8 | c) != cur) tick();
                 wr32(RAM_LIST_TOP, (u32)top); wr32(RAM_LIST_INDEX, (u32)r); wr32(IT_COL, (u32)c);
                 s_it_wr = (u32)(top << 20 | r << 8 | c);
             }
@@ -1150,6 +1175,7 @@ void mouse_update(void) {
                 if (r < 0 || r >= t.vis) break;
                 if (k != sect) wr32(RAM_SP_SECT, (u32)k);
                 if (top + r != idx) wr32(RAM_SP_INDEX, (u32)(top + r));
+                if (k != sect || top + r != idx) tick();
                 s_sp_wr = (u32)(k << 16 | ((top + r) & 0xFFFF));
                 break;
             }
@@ -1174,7 +1200,7 @@ void mouse_update(void) {
                 if (!abs_move && up) { s_ulh_push += mvy; up = s_ulh_push <= -12; } else if (!abs_move) s_ulh_push = 0;
                 if (up) {
                     s_ulh = 1; s_ulh_push = 0; s_ulh_x = abs_move ? s_vx : 60;
-                    wr16(RAM_UL_ROW, 0);
+                    wr16(RAM_UL_ROW, 0); tick();
                 }
             }
             if (s_ulh) {                              /* header: x picks the sort column, a click sorts */
@@ -1193,13 +1219,13 @@ void mouse_update(void) {
                 }
                 if (leave) {                          /* back to the knights (the OS pointer: the one under it) */
                     s_ulh = 0; s_ulh_push = 0;
-                    wr16(RAM_UL_ROW, 1); s_list_pos = list_top() + 0.5; s_list_wr = cur = list_top();
+                    wr16(RAM_UL_ROW, 1); s_list_pos = list_top() + 0.5; s_list_wr = cur = list_top(); tick();
                     if (!abs_move) { s_moved = 0; return; }
                 } else s_moved = 0;
             }
             if (s_ulh) {
                 int c = ul_hcol_at(s_ulh_x);
-                if ((s8)rd8(RAM_UL_HCOL) != c) wr8(RAM_UL_HCOL, (u8)c);
+                if ((s8)rd8(RAM_UL_HCOL) != c) { wr8(RAM_UL_HCOL, (u8)c); tick(); }
                 if (s_left) {
                     s_left = 0;
                     if ((abs_move || !s_captured) && !(s_vy >= 22 && s_vy < s_ld.y)) return;
@@ -1264,7 +1290,7 @@ void mouse_update(void) {
             int k = list_cur();
             if (s_left && (abs_move || !s_captured)) {
                 int kk = s_vx >= 0 ? list_item_at(s_vx, s_vy) : -1;
-                if (kk >= 0) { k = kk; list_select(k); }
+                if (kk >= 0) { k = kk; list_select(k); s_tick = 0; }   /* (a click: its own sound only) */
             }
             s_left = 0; s_mid = 0;
             start_pulse(B_SQUARE);   /* like the pad: marks, and the game moves the highlight down */
@@ -1276,7 +1302,7 @@ void mouse_update(void) {
             if (abs_move || !s_captured) {            /* OS pointer: the item under it, or close when outside */
                 int kk = s_vx >= 0 ? list_item_at(s_vx, s_vy) : -1;
                 if (kk < 0) { start_pulse(B_CROSS); return; }
-                k = kk; list_select(k);
+                k = kk; list_select(k); s_tick = 0;
             }
             s_confirm_menu = k; s_confirm_addr = s_ld.rel ? 0 : s_ld.idx; s_confirm_wait = 2; s_cool = 20;
             return;

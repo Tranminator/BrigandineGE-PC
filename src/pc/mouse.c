@@ -1215,7 +1215,8 @@ void mouse_update(void) {
             if (s_wheel_up || s_wheel_down) {         /* one row per notch, scrolling at the ends */
                 int d = s_wheel_down > s_wheel_up ? 1 : -1; s_wheel_up = s_wheel_down = 0;
                 if (cur + d >= top && cur + d < top + s_ld.vis) { list_select(cur + d); s_list_pos = cur + d + 0.5; s_moved = 0; }
-                else dir = d;
+                else if (d < 0 ? top > 0 : top + s_ld.vis < s_ld.count) dir = d;
+                else s_moved = 0;                     /* the first / last item: nothing to press (as the pointer) */
             }
             else if (s_moved && !abs_move) {
                 double p = s_list_pos + mvy / s_ld.pitch;
@@ -1278,8 +1279,13 @@ void mouse_update(void) {
         s_moved = 0;
         if (s_left) { s_left = 0; start_pulse(B_CIRCLE); return; }
     }
-    if (s_wheel_up) { s_wheel_up--; start_pulse(B_UP); }
-    else if (s_wheel_down) { s_wheel_down--; start_pulse(B_DOWN); }
+    /* one press for the notches that came since the last one, the rest dropped: queued one press per
+     * notch (8 frames each), a fast spin kept pressing long after the wheel stopped, at a list's end
+     * with the game's sound each time */
+    if (s_wheel_up || s_wheel_down) {
+        int d = s_wheel_down > s_wheel_up ? 1 : -1; s_wheel_up = s_wheel_down = 0;
+        start_pulse(d > 0 ? B_DOWN : B_UP);
+    }
 }
 
 u16 mouse_pad_bits(void) { return s_pulse_bits | s_edge_bits | s_ff_bits; }

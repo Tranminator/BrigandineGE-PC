@@ -1789,6 +1789,19 @@ static void audit_ent(const Ent *e, const int *lost, const int *ring) {
 }
 
 /* the HD pixels of an entry at the current scale; 0 = nothing drawn (the game's pixels are used) */
+/* the version an entry is made against: its font's, and for a label set in the font of figures
+ * beside it (LABELS row), that font's too. A label made before those figures' font was learnt (labels
+ * are pre-made when their picture loads, at boot for the UI sheet) is drawn again once it is: the
+ * level-up gains' '+' was made at boot on its own and never set on its figures' line */
+static unsigned ent_ver(const Ent *e) {
+    unsigned v = e->f->ver;
+    if (e->kind != 3 || !LABELS[e->def].row) return v;
+    int sheet = LABELS[e->def].row < 0;
+    for (const Ent *q = ent_first(sheet ? FONT_SHEETS[-LABELS[e->def].row - 1].img : e->img); q; q = q->next_same)
+        if (q->f && (sheet ? q->kind == 1 : q->kind == 2 && q->def == LABELS[e->def].row - 1))
+            return v + (q->f->ver + 1) * 0x10000u;
+    return v;
+}
 static int ent_make(Ent *e) {
     int K = s_K, PW = e->sw * K, PH = e->sh * K, cw = 0, ch = 0, n = e->kind == 3 ? 0 : ent_cells(e, &cw, &ch), done = 0;
     double t0 = TRACE && e->kind != 3 ? now_ms() : 0;
@@ -1870,7 +1883,7 @@ static int ent_make(Ent *e) {
         free(px); return 0;
     }
     int same = e->px && e->K == K;
-    free(e->px); e->px = px; e->K = K; e->ver = e->f->ver;
+    free(e->px); e->px = px; e->K = K; e->ver = ent_ver(e);
     {   /* debug: BRIG_HD_GLYPHDIR: each glyph cell and its HD version (PGM) */
         const char *dir = getenv("BRIG_HD_GLYPHDIR");
         if (dir && e->kind != 3) {   /* (sheets and rows too; labels: BRIG_HD_LABELDIR) */
@@ -1991,9 +2004,9 @@ static void labels_add(int m, int x, int y) {
      * "LV.": 2.2 ms with the unit's name) each stalled a beat */
     for (Ent *e = ent_first(img); e; e = e->next_same)
         if ((e->kind == 2 || e->kind == 3) &&
-            (!e->px || e->K != s_K || e->ver != e->f->ver) &&
-            !(e->fail_K == s_K && e->fail_ver == e->f->ver) && !ent_make(e)) {
-            e->fail_K = s_K; e->fail_ver = e->f->ver;
+            (!e->px || e->K != s_K || e->ver != ent_ver(e)) &&
+            !(e->fail_K == s_K && e->fail_ver == ent_ver(e)) && !ent_make(e)) {
+            e->fail_K = s_K; e->fail_ver = ent_ver(e);
         }
     if (AUDIT) rt_log("[audit] so far: %d characters / labels checked, %d flagged", s_aud_n, s_aud_bad);
 }
@@ -2166,11 +2179,11 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
             if (blank) break;
         }
     if (!e) return 0;
-    if (!e->px || e->K != s_K || e->ver != e->f->ver) {   /* first use, other scale, or its font settled more */
-        if (e->fail_K == s_K && e->fail_ver == e->f->ver) return 0;
-        if (e->px && e->ver != e->f->ver && TRACE) rt_log("[ht] redraw %016llx (font settled)", (unsigned long long)e->img);
+    if (!e->px || e->K != s_K || e->ver != ent_ver(e)) {   /* first use, other scale, or its font settled more */
+        if (e->fail_K == s_K && e->fail_ver == ent_ver(e)) return 0;
+        if (e->px && e->ver != ent_ver(e) && TRACE) rt_log("[ht] redraw %016llx (font settled)", (unsigned long long)e->img);
         if (!ent_make(e)) {
-            e->fail_K = s_K; e->fail_ver = e->f->ver;
+            e->fail_K = s_K; e->fail_ver = ent_ver(e);
             free(e->px); e->px = NULL;   /* (an older version would not match its font any more) */
             return 0;
         }

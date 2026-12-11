@@ -965,6 +965,20 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
             if (wfac > 4) wfac = 4;
         }
     } else if (lay) return 0;
+    if (u == 0x2605 && em > 0) {
+        /* the star in front of a starred monster's name (stars.c): as tall as the capitals and centred
+         * on them, as a mark beside a name sits (the HD font's own star is small and on the baseline) */
+        float hb[4], sb[4];
+        if (kanji_hd_box('H', hb) && kanji_hd_box(u, sb) && sb[3] > sb[1] && hb[3] > 0) {
+            float cap = hb[3] * em, es = cap * 0.95f / (sb[3] - sb[1]);
+            base = base - cap * 0.5f + (sb[1] + sb[3]) * 0.5f * es;
+            em = es; wfac = 1.0f;
+            if (lay) {
+                lay->ox = cx - (sb[0] + sb[2]) * 0.5f * em;
+                lay->adv = kanji_hd_adv(u) * em;
+            }
+        }
+    }
     int light = t == 0 && f->stroke > 0 && f->stroke < 1.5f;   /* a thin font: the regular weight */
     /* a character drawn in its cell (no line layout) stays whole inside it, its outline / shadow too:
      * the game draws each cell as its own sprite, so ink past the cell's side is cut off (the damage

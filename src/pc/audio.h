@@ -4,6 +4,7 @@
 int  audio_init(void);
 void audio_lock(void);
 void audio_unlock(void);
+u32 audio_wav_frames(void);
 void audio_set_cd_volume(int l, int r);   /* 0..127 */
 void audio_push_xa(const s16 *pcm, int frames, int src_rate);
 void audio_flush_xa(void);

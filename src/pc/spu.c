@@ -477,7 +477,36 @@ static inline void voice_fetch(Voice *v) {
 }
 
 /* ------------------------------------------------------------------ render */
+/* debug: BRIG_BGMTRACE logs each sequence that starts or stops playing (after a state load too): its
+ * RAM address and 32 bytes from +0x10, which find it in SE/BGMSEQ.BIN (31 songs, 0x800-aligned) */
+static void bgm_trace(void) {
+    static int on = -1; static u32 last[NSEQS];
+    if (on < 0) on = getenv("BRIG_BGMTRACE") != NULL;
+    if (!on) return;
+    for (int i = 0; i < NSEQS; i++) {
+        Seq *q = &g_seq[i];
+        u32 k = q->open && q->playing ? q->data : 0;
+        if (k == last[i]) continue;
+        last[i] = k;
+        if (!k) { rt_log("[bgm] seq %d stopped wav %u", i, audio_wav_frames()); continue; }
+        char hex[80]; int n = 0;
+        for (int j = 0; j < 32; j++) n += snprintf(hex + n, sizeof hex - (size_t)n, "%02x", rd8(k + 0x10 + (u32)j));
+        rt_log("[bgm] seq %d playing data %08X vab %d wav %u sig %s", i, k, q->vab, audio_wav_frames(), hex);
+    }
+}
+
+/* the game loads a song (main func 8001B7BC, a0 = its number in SE/BGMSEQ.BIN: 0..30, packed one after
+ * another, sizes at 8006C9BC). Debug: BRIG_BGMTRACE logs it with the caller; BRIG_BGM_FORCE=<n> loads
+ * song n instead (to hear each song: any screen that starts its music) */
+void hook_f_main_8001B7BC(Ctx *c) {
+    static int force = -2;
+    if (force == -2) { const char *e = getenv("BRIG_BGM_FORCE"); force = e ? atoi(e) : -1; }
+    if (getenv("BRIG_BGMTRACE")) rt_log("[bgm] song %d loaded (ra %08X)", (s32)c->r[4], c->r[31]);
+    if (force >= 0 && force <= 30) c->r[4] = (u32)force;
+}
+
 void spu_render(s32 *mix, int frames, int rate) {
+    bgm_trace();
     (void)rate;
     int done = 0;
     static float send[64 * 2];

@@ -26,6 +26,7 @@ void spu_render(s32 *mix, int frames, int rate); /* spu.c */
 /* debug: BRIG_WAV=<path> records the mixed output */
 static FILE *g_wav;
 static u32 g_wav_frames;
+u32 audio_wav_frames(void) { return g_wav_frames; }   /* BRIG_WAV: frames written so far (spu.c traces) */
 static void wav_header(void) {
     u32 data = g_wav_frames * 4, riff = 36 + data, fmt = 16, rate = OUT_RATE, br = OUT_RATE * 4;
     u16 pcm = 1, ch = 2, ba = 4, bits = 16;

@@ -152,6 +152,7 @@ Các địa chỉ khác:
   | `LClick` | Click trái (bấm rồi thả) |
   | `LDown`, `LUp` | Bấm / thả trái riêng |
   | `RBtn`, `MBtn`, `XBtn` | Chuột phải / giữa / nút bên |
+  | `Text=abc` | Gõ chữ vào ô đang chọn của cửa sổ F2 (vd. ô lọc tab Cheats) |
 
 - Save state mẫu trong `orig/`:
 

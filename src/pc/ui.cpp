@@ -67,6 +67,8 @@ extern "C" void ui_init(SDL_Window *win, void *gl_context) {
 }
 
 extern "C" int ui_is_open(void) { return s_open; }
+/* tests (BRIG_KEYS Text=...): type into the focused text box */
+extern "C" void ui_type_text(const char *s) { if (ImGui::GetCurrentContext()) ImGui::GetIO().AddInputCharactersUTF8(s); }
 
 extern "C" void ui_toast(const char *msg) {
     snprintf(s_toast, sizeof s_toast, "%s", msg);

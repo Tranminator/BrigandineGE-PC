@@ -266,7 +266,9 @@ static void inject_keys(void) {
         const char *p = colon + 1;
         while (*p && *p != ',' && n < 31) name[n++] = *p++;
         name[n] = 0;
-        if (f == frame && !strncmp(name, "Rel=", 4)) {   /* scripted relative mouse motion (points) */
+        if (f == frame && !strncmp(name, "Text=", 5)) {   /* scripted typing into a text box (Text=Ring) */
+            ui_type_text(name + 5);
+        } else if (f == frame && !strncmp(name, "Rel=", 4)) {   /* scripted relative mouse motion (points) */
             SDL_Event ev; memset(&ev, 0, sizeof ev);
             ev.type = SDL_MOUSEMOTION; ev.motion.xrel = atoi(name + 4);
             ev.motion.yrel = strchr(name, ';') ? atoi(strchr(name, ';') + 1) : 0;

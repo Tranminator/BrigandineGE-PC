@@ -343,9 +343,42 @@ static void text_trace(Ctx *c, const char *fn) {
     s[n] = 0;
     rt_log("[text] %s a0 %08X a1 %d a2 %d ra %08X \"%s\"", fn, c->r[4], (s32)c->r[5], (s32)c->r[6], c->r[31], s);
 }
-void hook_f_main_8001FDE8(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "8001FDE8"); }
-void hook_f_main_8001FF64(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "8001FF64"); }
-void hook_f_main_8002025C(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "8002025C"); }
-void hook_f_main_80020470(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "80020470"); }
-void hook_f_main_800205B4(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "800205B4"); }
-void hook_f_main_80020754(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "80020754"); }
+#define PKT_PTR 0x800A6754u   /* the game's next free GPU packet (each character's sprite is put there) */
+/* the star in gold: the game draws each character as a raw textured sprite (its colour unused); the
+ * star's sprite (the leftmost of the name: a font drawn right to left puts it last) is made a
+ * modulated one, its white turned gold and its dark edge kept dark. BRIG_STAR_RGB=rrggbb sets the tint
+ * (0x80 = as drawn; 808080 = white, like the name) */
+static void star_tint(u32 p0, u32 p1) {
+    static u32 rgb = 0xFFFFFFFF;
+    if (rgb == 0xFFFFFFFF) { const char *e = getenv("BRIG_STAR_RGB"); rgb = e && *e ? (u32)strtoul(e, NULL, 16) : 0x907020; }
+    u32 best = 0; int bx = 0x7FFF;
+    for (u32 p = p0; p + 20 <= p1 && p - p0 < 0x1000; ) {
+        u32 n = rd32(p) >> 24; u8 code = rd8(p + 7);
+        if ((code & 0xE4) == 0x64 && n >= 3) { int x = (s16)rd16(p + 8); if (x < bx) { bx = x; best = p; } }
+        p += 4 + 4 * (n ? n : 1);
+    }
+    if (!best) return;
+    wr8(best + 4, (u8)(rgb >> 16)); wr8(best + 5, (u8)(rgb >> 8)); wr8(best + 6, (u8)rgb);
+    wr8(best + 7, rd8(best + 7) & ~1);   /* modulated, not raw */
+}
+#define STRING_DRAW(A) \
+void f_main_##A(Ctx *c); \
+int hook_f_main_##A(Ctx *c) { \
+    static int inside; \
+    if (inside) return 0; \
+    text_trace(c, #A); \
+    u32 a0 = c->r[4]; \
+    if (stars_on()) name_draw(c); \
+    if (c->r[4] == a0) return 0; \
+    u32 sp = c->r[29], ra = c->r[31], p0 = rd32(PKT_PTR); \
+    inside = 1; f_main_##A(c); inside = 0; \
+    c->r[29] = sp; c->r[31] = ra; \
+    star_tint(p0, rd32(PKT_PTR)); \
+    return 1; \
+}
+STRING_DRAW(8001FDE8)
+STRING_DRAW(8001FF64)
+STRING_DRAW(8002025C)
+STRING_DRAW(80020470)
+STRING_DRAW(800205B4)
+STRING_DRAW(80020754)

@@ -517,6 +517,12 @@ static void cheat_rows(const char *id, bool equip, int k, float h) {
 static void tab_cheats(void) {
     hint("For testing. Each button changes the game once, when pressed: an item used up is not given back. "
          "Press Apply again for more.");
+    bool ntl = g_settings.no_time_limit != 0;
+    if (ImGui::Checkbox("No time limit", &ntl)) g_settings.no_time_limit = ntl;
+    ImGui::SameLine();
+    ImGui::TextDisabled("(as in Squirrel mode)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The campaign has no deadline. The game's own turns left are kept\n"
+                                                  "(also in memory card saves) and count again when unticked.");
     if (!cheat_in_game()) {
         ImGui::Spacing();
         ImGui::TextDisabled("Load a game first: the cheats work on the strategy map and in battle.");

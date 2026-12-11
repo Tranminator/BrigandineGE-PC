@@ -1,5 +1,6 @@
 /* SDL2 platform layer: window, presentation of the PS1 display area (OpenGL, video_gl.c), input, pacing,
  * frame skipping, and the settings UI hook (ui.cpp, F2). */
+#include "timelimit.h"
 #include "hle.h"
 #include "gpu.h"
 #include "settings.h"
@@ -380,6 +381,7 @@ void platform_vblank(void) {
     ws_frame();
     inject_keys();
     poke_ram();
+    timelimit_vblank();
     dump_ram();
     if (g_select_pulse > 0) g_select_pulse--;
     while (SDL_PollEvent(&e)) {

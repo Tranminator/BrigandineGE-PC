@@ -23,6 +23,7 @@
  * Debug: BRIG_STAR_TRACE=1 logs each summon's rating and each boosted level-up; BRIG_STAR_FORCE=1 stars
  * every summon; BRIG_STARS=0 turns it all off (as the game); BRIG_RNGTRACE=1 logs the RNG's callers. */
 #include "stars.h"
+#include "timelimit.h"
 #include "rt.h"
 #include <stdlib.h>
 #include <string.h>
@@ -299,6 +300,7 @@ void hook_f_main_80047B04(Ctx *c) {
 void f_main_80048864(Ctx *c);
 int hook_f_main_80048864(Ctx *c) {
     static int inside;
+    if (!inside) timelimit_forget();   /* (timelimit.c: the save brings its own turns left) */
     if (inside || !stars_on()) return 0;
     u32 data = c->r[4];
     u32 sp = c->r[29], ra = c->r[31];

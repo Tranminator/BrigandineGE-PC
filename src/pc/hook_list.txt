@@ -72,3 +72,5 @@ imm:ov1:0x800CA5B8   # strategy: Organize EQUIP / ITEM item grid (item name + co
 !0x80047AC0      # memory card write of a game save: the star list is written after the save data (stars.c)
 0x80047B04       # memory card read: remembers which save file is read (stars.c)
 !0x80048864      # a game save unpacked after loading: its star list is read back (stars.c)
+!0x80047D58      # a memory card save packed: with the real turns left while there is no time limit (timelimit.c)
+ov3:0x800B9724   # title: game start (new game / continue): the kept turns left forgotten (timelimit.c)

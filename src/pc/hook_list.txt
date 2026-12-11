@@ -69,3 +69,6 @@ imm:ov1:0x800CA5B8   # strategy: Organize EQUIP / ITEM item grid (item name + co
 0x800205B4       # string draw (a0): a starred monster name is drawn with "★" in front; BRIG_TEXTTRACE logs it (stars.c)
 0x80020754       # string draw (a0): a starred monster name is drawn with "★" in front; BRIG_TEXTTRACE logs it (stars.c)
 !0x80020C58      # monster name -> full-width text (a0 record, a1 buffer): remembers starred names for the string draws (stars.c)
+!0x80047AC0      # memory card write of a game save: the star list is written after the save data (stars.c)
+0x80047B04       # memory card read: remembers which save file is read (stars.c)
+!0x80048864      # a game save unpacked after loading: its star list is read back (stars.c)

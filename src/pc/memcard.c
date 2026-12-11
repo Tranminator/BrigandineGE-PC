@@ -142,6 +142,27 @@ static int file_io(Card *c, int first, u32 adrs, u32 ofs, u32 bytes, int write) 
     return 1;
 }
 
+/* Raw access to a file's bytes from the host (stars.c keeps its block after the game's save data):
+ * 1 = done. Writing saves the card file. */
+int memcard_file_bytes(u32 chan, const char *name, u32 ofs, u8 *buf, u32 bytes, int write) {
+    Card *cd = card_for(chan);
+    int b = cd ? find_file(cd, name) : 0;
+    if (!b || ofs + bytes > file_size(cd, b)) return 0;
+    for (u32 done = 0; done < bytes; ) {
+        u32 pos = ofs + done, in_blk = pos % BLOCK_SIZE;
+        int blk = b;
+        for (u32 k = 0; k < pos / BLOCK_SIZE && blk; k++) blk = next_block(cd, blk);
+        if (!blk) return 0;
+        u32 n = BLOCK_SIZE - in_blk;
+        if (n > bytes - done) n = bytes - done;
+        u8 *p = cd->data + blk * BLOCK_SIZE + in_blk;
+        if (write) memcpy(p, buf + done, n); else memcpy(buf + done, p, n);
+        done += n;
+    }
+    if (write) save_card(cd);
+    return 1;
+}
+
 static int wildcard(const char *pat, const char *s) {
     for (; *pat; pat++, s++) {
         if (*pat == '*') { for (;; s++) { if (wildcard(pat + 1, s)) return 1; if (!*s) return 0; } }

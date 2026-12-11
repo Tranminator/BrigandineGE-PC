@@ -227,10 +227,17 @@ static void name_draw(Ctx *c) {
  * reads (it writes size + 0x101 rounded up to 128). After the game writes a save (main 80047AC0: a0
  * port, a1 file name, a2 the buffer) the star list goes there; after a save is unpacked it is read back
  * from the file the game read (main 80047B04 has the same arguments). The original game and emulators
- * ignore it. Block: "BST1", the save's data size (u16) and XOR byte (so a block left from an older,
- * longer save is never taken), a count, count x u16 (kingdom * 140 + index), an XOR of the block. */
+ * ignore it.
+ * Block (as small as it can be: after the biggest save, a battle's, about 109 bytes are left):
+ *   the save's XOR byte and the low byte of its size (a block left from an older, longer save is not
+ *   taken), a tag, the stars, an XOR of the block. Tag < 0x80: a bitmap of that many bytes, bit v for
+ *   monster v = kingdom * 140 + index (840 monsters: 105 bytes, trailing zero bytes left out), so
+ *   every monster of every kingdom can have its star; tag >= 0x80: tag - 0x80 monsters of 10 bits each,
+ *   when fewer stars make that shorter. */
 int memcard_file_bytes(u32 chan, const char *name, u32 ofs, u8 *buf, u32 bytes, int write);
 #define SAVE_FILE_SIZE 0x6000u
+#define MON_ALL 840
+#define BLK_MAX (4 + 105 + 1)
 static int save_name(u32 a, char *out) {
     static const char base[] = "BISLPS-02661BRI_GE";
     int i = 0;
@@ -238,6 +245,7 @@ static int save_name(u32 a, char *out) {
     out[20] = 0;
     return !strncmp(out, base, 18) && out[18] >= '1' && out[18] <= '3' && out[19] == 0;
 }
+static u32 mon_rec(u32 v) { return MON_TABLE + v / 140 * MON_KINGDOM + v % 140 * MON_SIZE; }
 
 void f_main_80047AC0(Ctx *c);
 int hook_f_main_80047AC0(Ctx *c) {
@@ -251,25 +259,34 @@ int hook_f_main_80047AC0(Ctx *c) {
     c->r[29] = sp; c->r[31] = ra;
     if (!ours || c->r[2] == 0) return 1;
     u32 data = buf + 0x100, size = rd16(data + 0xA), ofs = 0x100 + size + 1;
-    if (ofs + 8 > SAVE_FILE_SIZE) return 1;
-    u8 blk[8 + 2 * 255];
-    u32 room = (SAVE_FILE_SIZE - ofs - 8) / 2, n = 0;
-    for (u32 k = 0; k < 6; k++)
-        for (u32 i = 0; i < 140; i++) {
-            u32 rec = MON_TABLE + k * MON_KINGDOM + i * MON_SIZE;
-            if ((rd8(rec + 0x15) & 1) && star_of(rec) && n < room && n < 255) {
-                u32 v = k * 140 + i;
-                blk[7 + 2 * n] = (u8)v; blk[8 + 2 * n] = (u8)(v >> 8); n++;
-            }
-        }
-    memcpy(blk, "BST1", 4);
-    blk[4] = (u8)size; blk[5] = (u8)(size >> 8); blk[6] = (u8)rd8(data + size);
-    memmove(blk + 8, blk + 7, 2 * n); blk[7] = (u8)n;
+    if (ofs + 4 > SAVE_FILE_SIZE) return 1;
+    u32 room = SAVE_FILE_SIZE - ofs - 4;                /* bytes for the stars */
+    u8 bits[105] = {0}; u16 list[MON_ALL]; u32 n = 0, nb = 0;
+    for (u32 v = 0; v < MON_ALL; v++) {
+        u32 rec = mon_rec(v);
+        if ((rd8(rec + 0x15) & 1) && star_of(rec)) { bits[v >> 3] |= (u8)(1 << (v & 7)); list[n++] = (u16)v; nb = (v >> 3) + 1; }
+    }
+    u32 nl = (n * 10 + 7) / 8;
+    u8 blk[BLK_MAX + 8] = {0};
+    blk[0] = (u8)rd8(data + size); blk[1] = (u8)size;
+    u32 len, kept = n;
+    if (n < 0x80 && nl < nb && nl <= room) {            /* the list: 10 bits a monster */
+        blk[2] = (u8)(0x80 + n);
+        for (u32 j = 0; j < n; j++)
+            for (int b = 0; b < 10; b++) if (list[j] >> b & 1) blk[3 + (j * 10 + b) / 8] |= (u8)(1 << ((j * 10 + b) % 8));
+        len = 3 + nl;
+    } else {                                            /* the bitmap (cut where the room ends) */
+        if (nb > room) { nb = room; kept = 0; for (u32 v = 0; v < nb * 8; v++) kept += bits[v >> 3] >> (v & 7) & 1; }
+        blk[2] = (u8)nb;
+        memcpy(blk + 3, bits, nb);
+        len = 3 + nb;
+    }
     u8 x = 0;
-    for (u32 i = 0; i < 8 + 2 * n; i++) x ^= blk[i];
-    blk[8 + 2 * n] = x;
-    int ok = memcard_file_bytes(chan, name, ofs, blk, 9 + 2 * n, 1);
-    if (trace_on()) rt_log("[star] %s: %u stars saved at %X%s", name, n, ofs, ok ? "" : " (failed)");
+    for (u32 i = 0; i < len; i++) x ^= blk[i];
+    blk[len] = x;
+    int ok = memcard_file_bytes(chan, name, ofs, blk, len + 1, 1);
+    if (trace_on() || kept < n)
+        rt_log("[star] %s: %u stars saved (%u bytes at %X)%s%s", name, kept, len + 1, ofs, kept < n ? ", NOT ALL: no room" : "", ok ? "" : " (failed)");
     return 1;
 }
 
@@ -287,29 +304,30 @@ int hook_f_main_80048864(Ctx *c) {
     u32 sp = c->r[29], ra = c->r[31];
     inside = 1; f_main_80048864(c); inside = 0;
     c->r[29] = sp; c->r[31] = ra;
-    for (u32 k = 0; k < 6; k++)                         /* stars come only from the block */
-        for (u32 i = 0; i < 140; i++) {
-            u32 rec = MON_TABLE + k * MON_KINGDOM + i * MON_SIZE;
-            wr8(rec + 0x15, rd8(rec + 0x15) & ~STAR_BIT);
-        }
+    for (u32 v = 0; v < MON_ALL; v++) wr8(mon_rec(v) + 0x15, rd8(mon_rec(v) + 0x15) & ~STAR_BIT);   /* only from the block */
     if (!s_read_ok) return 1;
     u32 size = rd16(data + 0xA), ofs = 0x100 + size + 1;
-    u8 blk[9 + 2 * 255];
-    if (ofs + 9 > SAVE_FILE_SIZE || !memcard_file_bytes(s_read_chan, s_read_name, ofs, blk, 8, 0)) return 1;
-    u32 n = blk[7];
-    if (memcmp(blk, "BST1", 4) || (blk[4] | blk[5] << 8) != size || blk[6] != (u8)rd8(data + size) ||
-        ofs + 9 + 2 * n > SAVE_FILE_SIZE || !memcard_file_bytes(s_read_chan, s_read_name, ofs, blk, 9 + 2 * n, 0)) {
+    u8 blk[BLK_MAX + 8];
+    if (ofs + 4 > SAVE_FILE_SIZE || !memcard_file_bytes(s_read_chan, s_read_name, ofs, blk, 3, 0)) return 1;
+    u32 tag = blk[2], len = 3 + (tag >= 0x80 ? ((tag - 0x80) * 10 + 7) / 8 : tag);
+    if (blk[0] != (u8)rd8(data + size) || blk[1] != (u8)size || (tag < 0x80 && tag > 105) || len + 1 > BLK_MAX ||
+        ofs + len + 1 > SAVE_FILE_SIZE || !memcard_file_bytes(s_read_chan, s_read_name, ofs, blk, len + 1, 0)) {
         if (trace_on()) rt_log("[star] %s: no star list", s_read_name);
         return 1;
     }
     u8 x = 0;
-    for (u32 i = 0; i < 8 + 2 * n; i++) x ^= blk[i];
-    if (x != blk[8 + 2 * n]) { if (trace_on()) rt_log("[star] %s: star list damaged", s_read_name); return 1; }
-    for (u32 j = 0; j < n; j++) {
-        u32 v = blk[8 + 2 * j] | blk[9 + 2 * j] << 8, k = v / 140, i = v % 140;
-        if (k >= 6) continue;
-        u32 rec = MON_TABLE + k * MON_KINGDOM + i * MON_SIZE;
-        if (rd8(rec + 0x15) & 1) wr8(rec + 0x15, rd8(rec + 0x15) | STAR_BIT);
+    for (u32 i = 0; i < len; i++) x ^= blk[i];
+    if (x != blk[len]) { if (trace_on()) rt_log("[star] %s: no star list (check)", s_read_name); return 1; }
+    u32 n = 0;
+    if (tag >= 0x80) {
+        for (u32 j = 0; j < tag - 0x80; j++) {
+            u32 v = 0;
+            for (int b = 0; b < 10; b++) v |= (u32)(blk[3 + (j * 10 + b) / 8] >> ((j * 10 + b) % 8) & 1) << b;
+            if (v < MON_ALL && (rd8(mon_rec(v) + 0x15) & 1)) { wr8(mon_rec(v) + 0x15, rd8(mon_rec(v) + 0x15) | STAR_BIT); n++; }
+        }
+    } else {
+        for (u32 v = 0; v < tag * 8 && v < MON_ALL; v++)
+            if ((blk[3 + (v >> 3)] >> (v & 7) & 1) && (rd8(mon_rec(v) + 0x15) & 1)) { wr8(mon_rec(v) + 0x15, rd8(mon_rec(v) + 0x15) | STAR_BIT); n++; }
     }
     if (trace_on()) rt_log("[star] %s: %u stars loaded", s_read_name, n);
     return 1;

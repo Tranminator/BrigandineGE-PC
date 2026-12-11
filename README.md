@@ -113,7 +113,7 @@ Environment variables `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` 
 
 Debug env vars: `BRIG_TRACE=1` (per-second GPU stats), `BRIG_GPUTIME=1` (per-second GPU time per frame), `BRIG_HD_TRACE=1` (HD text), `BRIG_SHOT_DIR=<dir> BRIG_SHOT_EVERY=<n>`
 (BMP snapshots), `BRIG_INPUT="frame:hexmask,..."` (scripted pad input), `BRIG_SHOW_VRAM=1`,
-`BRIG_CDTRACE=1` (CD commands), `BRIG_SNDTRACE=1` (libsnd calls + active SPU voices), `BRIG_WAV=<file.wav>`
+`BRIG_CDTRACE=1` (CD commands), `BRIG_SNDTRACE=1` (libsnd calls + active SPU voices), `BRIG_BGMTRACE=1` (songs loaded / sequences playing: which song of SE/BGMSEQ.BIN), `BRIG_BGM_FORCE=<0-30>` (every song load plays that song instead; see docs/disc_layout.md "Nhạc"), `BRIG_WAV=<file.wav>`
 (record audio output), `BRIG_MUTE_XA=1` (SPU only), `BRIG_REVERB_ONLY=1` (reverb wet signal only), `BRIG_MUTE_SPU=1` (XA only), `BRIG_KEYS="frame:KeyName,..."` (scripted keyboard keys), `BRIG_FAST=1` (unthrottled), `BRIG_SKIP_MOVIES=1`,
 `BRIG_SHOT_FROM`/`BRIG_SHOT_TO` (snapshot range), `BRIG_SLOW_MS=<n>` (simulate a slow machine), `BRIG_UI_TAB=<0-4>`, `BRIG_STATE_DIR=<dir>` (save-slot folder, for tests), `BRIG_SHADER=<name>`, `BRIG_SHADER_CFG=<file>`, `BRIG_SCALE=<1-8>` (internal resolution), `BRIG_NO_CAPTURE=1` / `BRIG_FAKE_CAPTURE=1` (scripted mouse tests: OS pointer / relative motion `Rel=dx;dy`, buttons `LClick` / `RBtn` / `MBtn` / `CClick` = Ctrl+click), `BRIG_POKE="frame:addr=value"` (write RAM), `BRIG_RAMDUMP="frame,..."` (2 MB RAM to `BRIG_DEBUG_DIR/ram_<frame>.bin`). `F10` (hardware renderer only) writes renderer diagnostics to
 `<pref>/debug/` (scaled vs software VRAM images) and `states/debug.state` (`BRIG_DEBUG_DIR` overrides the folder).

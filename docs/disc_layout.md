@@ -45,6 +45,22 @@ các địa chỉ cheat (`0x800A79D8…`, `0x800ADD40…`) rơi đúng vùng nà
 | Hiệu ứng | `ETC/EFF.BIN`, `EFFECT.TIM` | Hiệu ứng phép |
 | Khác | `ETC/VISUAL.BIN` (19 MB), `STAFF_X.BIN` (8 MB), `STAY.BIN`, `TUTORIAL.BIN`, `MULTI*.BIN` | |
 
+## Nhạc (xác định 2026-12-11)
+Không có track CD-DA: đĩa chỉ có 1 track dữ liệu. Nhạc gồm hai loại:
+- **song 0..30**: 31 bài nhạc chip (SEQ) xếp liền nhau trong `SE/BGMSEQ.BIN` (canh 0x800). Bảng kích thước ở main `0x8006C9BC`. Game nạp bằng main `8001B7BC(n)`; `8001B898(n, addr)` là hàm nạp + phát. Âm sắc = `SE/VB.BIN` (VAB 0).
+- **XA 0..5**: bản thu sẵn. Bảng main `0x8009C94C` (4 byte: file, channel, ...), LBA file ở `0x8006C6E0` (0 = `XA/MUSIC0.XA`, 1 = `XA/MUSIC1.XA`). XA 0/1 = MUSIC0 kênh 0/1, XA 2/3 = MUSIC0 kênh 2/3 (chỉ đĩa 2), XA 4/5 = MUSIC1 kênh 0/1. Game phát bằng main `80022AE4(n)`.
+- **Số và tên chính thức của game**: màn extra **"Music Memories"** (OVER4, bảng `0x800C29A4`, mỗi mục 8 byte: con trỏ tên, giá trị; giá trị >= 100 = XA giá trị-100). 36 bài; XA 3 (đĩa 2, 5 phút) không có trong danh sách. Số thứ tự album OST khác số của game.
+- Đã thấy trong save state: song 4 = bản đồ chiến lược Iscalio (song 0..5 là nhạc 6 vua), 6 = màn chọn quân trước trận, 11 = trận đánh lượt mình, 12 = lượt địch, 18 / 19 = sự kiện, 30 = menu tiêu đề / chọn vua.
+
+Công cụ (chạy từ thư mục gốc repo; file nhạc sinh ra là dữ liệu của game, để trong `build/`, không commit):
+- `BRIG_BGMTRACE=1`: log mỗi bài game nạp (`[bgm] song n loaded`) và mỗi sequence bắt đầu / dừng phát (kèm vị trí trong file `BRIG_WAV`). `python3 tools/music/bgm_match.py <thư mục chạy>` đổi các dòng đó ra số bài.
+- `BRIG_BGM_FORCE=n`: mọi lần game nạp nhạc đều nạp song n thay vào (để nghe một bài trong game).
+- `tools/music/render_song.sh <n> [build/bgm]`: thu song n đúng như game phát (save `build/mtest/orig/u_slot4.state` → vào trận), 75 giây, ra `songNN.m4a`. Chạy song song được, mỗi bài ~2 phút.
+- `python3 tools/music/xa_extract.py extracted/disc1/XA/MUSIC0.XA <kênh> out.wav`: giải mã một bản XA (đĩa 2 cho kênh 2, 3).
+- `python3 tools/music/music_memories.py [build/bgm]`: in danh sách Music Memories (số, tên, song / XA); có thư mục thì chép `songNN.m4a` / `xaN.m4a` thành `Music Memories/NN - tên (song n).m4a`.
+- `tools/seq_render.c`: thu một SEQ không cần chạy game (`SE/BGMSEQ.BIN@<offset>`), nhanh, cả bài; chưa so kỹ với bản trong game.
+
+
 ## Bố cục EXE (đã xác định)
 | Vùng | Nội dung | Ghi chú |
 |---|---|---|

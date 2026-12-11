@@ -17,6 +17,7 @@ void rt_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vfprintf(stde
 float g_bgm_gain = 1.0f, g_sfx_gain = 1.0f;
 void audio_lock(void) {}
 void audio_unlock(void) {}
+u32 audio_wav_frames(void) { return 0; }   /* (BRIG_WAV position, spu.c traces) */
 void spu_render(s32 *mix, int frames, int rate);
 
 static long load(const char *path, u32 addr, long skip) {

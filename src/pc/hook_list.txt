@@ -58,3 +58,7 @@ imm:ov2:0x800C7A98   # (magic list)
 imm:ov2:0x800C63E8   # battle lists of a name and a figure: the figure's y (name y + 4); hdtext.c ht_imm puts it on the HD name's baseline
 imm:ov2:0x800C7B2C   # (magic list: name + MP cost)
 imm:ov1:0x800CA5B8   # strategy: Organize EQUIP / ITEM item grid (item name + count), the same kind of row
+!0x8001FD94      # game RNG (next value): a starred monster's level-up keeps the best of 3; BRIG_RNGTRACE logs callers (stars.c)
+!ov1:0x800D2808  # summon roll (player and computer): the best 1% get the star bit (stars.c)
+!0x800358A4      # level-up (unit a0): a starred monster's gains are the best of 3 rolls (stars.c)
+!0x8003B8EC      # a monster moves to another kingdom's table: the star goes with it (stars.c)

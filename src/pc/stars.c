@@ -169,3 +169,70 @@ int hook_f_main_8001FD94(Ctx *c) {
     c->r[29] = sp; c->r[31] = ra; c->r[2] = (u32)best;
     return 1;
 }
+
+/* A monster's name in front of a star.
+ * Every screen that shows a monster's name first turns it into full-width text (main 80020C58: a0 = its
+ * record, whose +0..7 is the name, a1 = a buffer, 24 bytes), then draws that buffer with the glyph cell
+ * font, or copies it into a message (the dialogue font has no star: "Tartar is level 2 now!" stays as
+ * it is). So the buffer is left as the game made it; when a string draw (8001FDE8 & co, a0 = the string)
+ * is given a buffer still holding a starred monster's name, it draws a copy with the cell font's own "★"
+ * (SJIS 81 9A, glyph 0x5E) in front instead: the name moves one letter right. Without a star nothing
+ * changes. The copies live in low RAM the emulated BIOS leaves unused. */
+#define NAME_SLOTS 8
+#define NAME_COPY  0x80009000u                       /* 4 copies of 32 bytes, in turn */
+static struct { u32 buf, rec; u8 text[24]; } s_names[NAME_SLOTS];
+
+void f_main_80020C58(Ctx *c);
+int hook_f_main_80020C58(Ctx *c) {
+    static int inside;
+    if (inside || !stars_on()) return 0;
+    u32 rec = c->r[4], buf = c->r[5];
+    int k = -1;
+    for (int i = 0; i < NAME_SLOTS; i++) if (s_names[i].buf == buf) k = i;
+    int star = rec >= MON_TABLE && rec < MON_TABLE + 6 * MON_KINGDOM && (rec - MON_TABLE) % MON_KINGDOM % MON_SIZE == 0
+               && star_of(rec);
+    if (!star) { if (k >= 0) s_names[k].buf = 0; return 0; }
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_main_80020C58(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    if (k < 0) { static int next; k = next; next = (next + 1) % NAME_SLOTS; }
+    s_names[k].buf = buf; s_names[k].rec = rec;
+    for (int i = 0; i < 24; i++) s_names[k].text[i] = (u8)rd8(buf + i);
+    if (trace_on()) rt_log("[star] name of %08X into %08X (ra %08X)", rec, buf, ra);
+    return 1;
+}
+
+/* a string draw: a starred monster's name is drawn from a copy with the star in front */
+static void name_draw(Ctx *c) {
+    u32 a = c->r[4];
+    for (int i = 0; i < NAME_SLOTS; i++) {
+        if (!s_names[i].buf || s_names[i].buf != a) continue;
+        int n = 0, same = 1;
+        while (n < 20 && s_names[i].text[n]) n++;
+        for (int j = 0; j <= n && same; j++) same = rd8(a + j) == s_names[i].text[j];
+        if (!same || !star_of(s_names[i].rec)) { s_names[i].buf = 0; return; }
+        static int turn;
+        u32 copy = NAME_COPY + (u32)(turn++ & 3) * 32;
+        wr8(copy, 0x81); wr8(copy + 1, 0x9A);
+        for (int j = 0; j <= n; j++) wr8(copy + 2 + j, s_names[i].text[j]);
+        c->r[4] = copy;
+        return;
+    }
+}
+
+/* debug: BRIG_TEXTTRACE=1 logs the game's string draws (main 8001FDE8 & co: a0 = the string) */
+static void text_trace(Ctx *c, const char *fn) {
+    static int on = -1;
+    if (on < 0) on = env_on("BRIG_TEXTTRACE", 0);
+    if (!on) return;
+    char s[40]; int n = 0;
+    for (u32 a = c->r[4]; n < 39; a++) { u8 b = rd8(a); if (!b) break; s[n++] = b >= 32 && b < 127 ? b : '.'; }
+    s[n] = 0;
+    rt_log("[text] %s a0 %08X a1 %d a2 %d ra %08X \"%s\"", fn, c->r[4], (s32)c->r[5], (s32)c->r[6], c->r[31], s);
+}
+void hook_f_main_8001FDE8(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "8001FDE8"); }
+void hook_f_main_8001FF64(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "8001FF64"); }
+void hook_f_main_8002025C(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "8002025C"); }
+void hook_f_main_80020470(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "80020470"); }
+void hook_f_main_800205B4(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "800205B4"); }
+void hook_f_main_80020754(Ctx *c) { if (stars_on()) name_draw(c); text_trace(c, "80020754"); }

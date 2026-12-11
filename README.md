@@ -93,7 +93,14 @@ the middle). On both maps the mouse and the camera use the whole width. Menu scr
 background (Organize, UNITS, SAVE, OPTION, unit status...) keep its lit circle in the middle with dark
 sides; the circle, cut at the right edge in the original picture, is completed. DOMAIN and SELECT RULER
 run full width too. Event pictures (story scenes, quest reports) are 4:3 images: their sides are filled
-from the picture's own edges, mirrored, blurred and darkened. The title screen and movies stay 4:3. `F5` quick save, `F9` quick load (see below). `F1` shows all of VRAM (debug). Hold `Tab` to fast-forward.
+from the picture's own edges, mirrored, blurred and darkened. The title screen and movies stay 4:3.
+**Cheats** (`F2` → Cheats, for testing; a game must be loaded): the player's kingdom is found by itself
+(the one picked at SELECT RULER; another can be chosen). Max mana fills its mana (9999, to summon). The ITEM
+menu items (Tonics...) and the EQUIP menu equipment are listed with how many the kingdom has; set an amount
+per row, or for all rows with the slider (the equipment list has a name filter), and Apply adds them to the
+kingdom's stock (at most 99 of an item). Each button changes the game once: unlike an emulator cheat, an
+item used up is not given back until Apply is pressed again.
+`F5` quick save, `F9` quick load (see below). `F1` shows all of VRAM (debug). Hold `Tab` to fast-forward.
 
 Settings: press `F2` (mouse, keyboard or controller; `F2`/`Esc` closes and saves). Game input is
 paused while the window is open.

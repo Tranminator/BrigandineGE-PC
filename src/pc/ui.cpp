@@ -1,4 +1,4 @@
-// Settings window (F2): tabs for Graphics, Sound, Controls, Save and System, built with Dear ImGui.
+// Settings window (F2): tabs for Graphics, Sound, Controls, Save, System and Cheats, built with Dear ImGui.
 // Changes apply immediately; closing the window (F2 / Esc / Close) saves settings.cfg.
 #include "ui.h"
 #include "imgui.h"
@@ -9,11 +9,13 @@
 #include "mouse.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 extern "C" {
 #include "settings.h"
 #include "hdtext.h"
 #include "state.h"
+#include "cheats.h"
 void platform_apply_video(void);
 void platform_apply_display(void);
 void platform_ui_window(int open);
@@ -458,6 +460,108 @@ static void perf_overlay(void) {
     ImGui::End();
 }
 
+/* Cheats: items for the player's kingdom (amounts, a slider for all rows, Apply gives them once) and its
+ * mana. Every write happens once, on a button; nothing is held (cheats.c) */
+static int s_cheat_add[CHEAT_ITEMS];
+static int s_cheat_kingdom = -1;                    /* -1: the player's kingdom (SELECT RULER) */
+
+static void cheat_rows(const char *id, bool equip, int k, float h) {
+    static char filter[32];
+    static int all_item = 0, all_equip = 0;
+    int *all = equip ? &all_equip : &all_item;
+    ImGui::PushID(id);
+    if (equip) {
+        ImGui::SetNextItemWidth(180);
+        ImGui::InputTextWithHint("##filter", "Filter by name", filter, sizeof filter);
+        ImGui::SameLine();
+    }
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::SliderInt("Amount for all", all, 0, CHEAT_ITEM_MAX)) {
+        for (int i = 0; i < CHEAT_ITEMS; i++) {
+            int t = cheat_item_type(i);
+            if ((t == 0) == equip || t < 0) continue;
+            if (equip && filter[0] && !strcasestr(cheat_item_name(i), filter)) continue;
+            s_cheat_add[i] = *all;
+        }
+    }
+    ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY;
+    if (ImGui::BeginTable("rows", 3, tf, ImVec2(0, h))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Have", ImGuiTableColumnFlags_WidthFixed, 50);
+        ImGui::TableSetupColumn("Add", ImGuiTableColumnFlags_WidthFixed, 110);
+        ImGui::TableHeadersRow();
+        for (int i = 0; i < CHEAT_ITEMS; i++) {
+            int t = cheat_item_type(i);
+            if ((t == 0) == equip || t < 0) continue;
+            const char *name = cheat_item_name(i);
+            if (equip && filter[0] && !strcasestr(name, filter)) continue;
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(name[0] ? name : "?");
+            ImGui::TableNextColumn(); ImGui::Text("%d", cheat_item_count(k, i));
+            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputInt("##n", &s_cheat_add[i], 1, 10)) {
+                if (s_cheat_add[i] < 0) s_cheat_add[i] = 0;
+                if (s_cheat_add[i] > CHEAT_ITEM_MAX) s_cheat_add[i] = CHEAT_ITEM_MAX;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopID();
+}
+
+static void tab_cheats(void) {
+    hint("For testing. Each button changes the game once, when pressed: an item used up is not given back. "
+         "Press Apply again for more.");
+    if (!cheat_in_game()) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("Load a game first: the cheats work on the strategy map and in battle.");
+        return;
+    }
+    int player = cheat_player_kingdom();
+    char auto_label[48];
+    snprintf(auto_label, sizeof auto_label, "Player: %s", cheat_kingdom_name(player));
+    int k = s_cheat_kingdom >= 0 ? s_cheat_kingdom : player;
+    ImGui::SetNextItemWidth(200);
+    if (ImGui::BeginCombo("Kingdom", s_cheat_kingdom >= 0 ? cheat_kingdom_name(s_cheat_kingdom) : auto_label)) {
+        if (ImGui::Selectable(auto_label, s_cheat_kingdom < 0)) s_cheat_kingdom = -1;
+        for (int i = 0; i < CHEAT_KINGDOMS; i++)
+            if (ImGui::Selectable(cheat_kingdom_name(i), s_cheat_kingdom == i)) s_cheat_kingdom = i;
+        ImGui::EndCombo();
+    }
+    if (k < 0) { ImGui::TextDisabled("No kingdom found."); return; }
+
+    ImGui::SeparatorText("Mana");
+    ImGui::Text("%s: %d", cheat_kingdom_name(k), cheat_mana(k));
+    ImGui::SameLine();
+    if (ImGui::Button("Max mana")) {
+        cheat_max_mana(k);
+        char m[64]; snprintf(m, sizeof m, "%s: mana %d", cheat_kingdom_name(k), CHEAT_MANA_MAX); ui_toast(m);
+    }
+
+    ImGui::SeparatorText("ITEM menu (stat items)");
+    cheat_rows("item", false, k, 160);
+    ImGui::SeparatorText("EQUIP menu (equipment)");
+    float rest = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2 - ImGui::GetStyle().ItemSpacing.y * 4;   /* (Apply row below) */
+    cheat_rows("equip", true, k, rest > 160 ? rest : 160);
+
+    ImGui::Spacing();
+    int n = 0;
+    for (int i = 0; i < CHEAT_ITEMS; i++) n += s_cheat_add[i];
+    ImGui::BeginDisabled(n == 0);
+    if (ImGui::Button("Apply")) {
+        int got = cheat_give_items(k, s_cheat_add);
+        char m[96]; snprintf(m, sizeof m, "%s: %d items added", cheat_kingdom_name(k), got); ui_toast(m);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear amounts")) for (int i = 0; i < CHEAT_ITEMS; i++) s_cheat_add[i] = 0;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("adds the amounts to %s's stock (at most %d of an item)", cheat_kingdom_name(k), CHEAT_ITEM_MAX);
+}
+
 extern "C" void ui_frame(void) {
     bool toast = s_toast[0] && SDL_GetTicks() <= s_toast_until;
     float cx, cy;
@@ -487,7 +591,7 @@ extern "C" void ui_frame(void) {
         bool keep = true;
         if (ImGui::Begin("Settings", &keep, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
             if (ImGui::BeginTabBar("tabs")) {
-                static int want = -2;   /* debug: BRIG_UI_TAB=0/1/2 preselects a tab (screenshots) */
+                static int want = -2;   /* debug: BRIG_UI_TAB=0..5 preselects a tab (screenshots) */
                 if (want == -2) { const char *e = getenv("BRIG_UI_TAB"); want = e ? atoi(e) : -1; }
                 auto sel = [&](int i) { ImGuiTabItemFlags f = want == i ? ImGuiTabItemFlags_SetSelected : 0; return f; };
                 if (ImGui::BeginTabItem("Graphics", nullptr, sel(0))) { tab_body(tab_graphics); ImGui::EndTabItem(); }
@@ -495,6 +599,7 @@ extern "C" void ui_frame(void) {
                 if (ImGui::BeginTabItem("Controls", nullptr, sel(2))) { tab_body(tab_controls); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem("Save", nullptr, sel(3))) { tab_body(tab_save); ImGui::EndTabItem(); }
                 if (ImGui::BeginTabItem("System", nullptr, sel(4))) { tab_body(tab_system); ImGui::EndTabItem(); }
+                if (ImGui::BeginTabItem("Cheats", nullptr, sel(5))) { tab_body(tab_cheats); ImGui::EndTabItem(); }
                 want = -1;
                 ImGui::EndTabBar();
             }

@@ -100,7 +100,7 @@ menu items (Tonics...) and the EQUIP menu equipment are listed with how many the
 per row, or for all rows with the slider (the equipment list has a name filter), and Apply adds them to the
 kingdom's stock (at most 99 of an item). Each button changes the game once: unlike an emulator cheat, an
 item used up is not given back until Apply is pressed again.
-**No time limit** (F2 > Cheats, on by default): the campaign has no deadline, as in the game's own Squirrel
+**No time limit** (F2 > System, on by default): the campaign has no deadline, as in the game's own Squirrel
 mode (the year stops at 220 and the months go on). The game's turns left are kept, also in memory card saves,
 so unticking the box (or loading the save in the original game) brings the deadline back where it stopped.
 
@@ -121,7 +121,7 @@ paused while the window is open.
   emulator balance between music and menu sounds).
 - **Controls** — key / controller reference.
 - **Save** — the save slots (below) and the Autosave switch.
-- **System** — Loading: Original CD speed (default; loading screens last as long as on a PS1) or Fast.
+- **System** — Loading: Original CD speed (default; loading screens last as long as on a PS1) or Fast. No time limit (on by default, see above).
 
 The game logic always runs at the PS1's 59.94 Hz (it counts frames), whatever the display refresh.
 Saved to `~/Library/Application Support/PortGamePC/Brigandine/settings.cfg` (Windows: `%APPDATA%`).

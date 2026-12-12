@@ -24,6 +24,7 @@
  * every summon; BRIG_STARS=0 turns it all off (as the game); BRIG_RNGTRACE=1 logs the RNG's callers. */
 #include "stars.h"
 #include "timelimit.h"
+#include "items.h"
 #include "rt.h"
 #include <stdlib.h>
 #include <string.h>
@@ -346,8 +347,8 @@ static void text_trace(Ctx *c, const char *fn) {
     rt_log("[text] %s a0 %08X a1 %d a2 %d ra %08X \"%s\"", fn, c->r[4], (s32)c->r[5], (s32)c->r[6], c->r[31], s);
 }
 #define PKT_PTR 0x800A6754u   /* the game's next free GPU packet (each character's sprite is put there) */
-/* the star in gold: the game draws each character as a raw textured sprite (its colour unused); the
- * star's sprite (the leftmost of the name: a font drawn right to left puts it last) is made a
+/* the star in gold (a starred monster's name, or a new item's name: items_star_name, items.c): the
+ * game draws each character as a raw textured sprite (its colour unused); the star's sprite (the leftmost of the name: a font drawn right to left puts it last) is made a
  * modulated one, its white turned gold and its dark edge kept dark. BRIG_STAR_RGB=rrggbb sets the tint
  * (0x80 = as drawn; 808080 = white, like the name) */
 static void star_tint(u32 p0, u32 p1) {
@@ -371,7 +372,7 @@ int hook_f_main_##A(Ctx *c) { \
     text_trace(c, #A); \
     u32 a0 = c->r[4]; \
     if (stars_on()) name_draw(c); \
-    if (c->r[4] == a0) return 0; \
+    if (c->r[4] == a0 && !items_star_name(a0)) return 0; \
     u32 sp = c->r[29], ra = c->r[31], p0 = rd32(PKT_PTR); \
     inside = 1; f_main_##A(c); inside = 0; \
     c->r[29] = sp; c->r[31] = ra; \

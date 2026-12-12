@@ -1199,6 +1199,16 @@ void hw_line(HwV a, HwV b, int gouraud, int semi) {
 }
 
 /* ------------------------------------------------------------------ VRAM transfers */
+/* a few texels the port itself wrote into g_vram (no upload: the HD text keeps what it knows of the
+ * area), copied to the scaled VRAM */
+void hw_vram_changed(int x, int y, int w, int h) {
+    if (!ready()) return;
+    lay_emit();
+    flush();
+    Rc r = rc_make(x, y, w, h);
+    list_add(&s_dirty, r);
+    copy_native_to_scaled(r);
+}
 void hw_pre_write(int x, int y, int w, int h) {
     if (!ready()) return;
     lay_emit();

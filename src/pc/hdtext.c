@@ -1,6 +1,7 @@
 #include <time.h>
 /* HD text: glyph cells and font sheets redrawn with a vector font. See hdtext.h. */
 #include "hdtext.h"
+#include "items.h"
 #include "gpu.h"
 #include "gl_funcs.h"
 #include "state.h"
@@ -1333,6 +1334,7 @@ static void cell_pos(const Ent *e, int n, int *cx, int *cy, unsigned *u) {
     if (e->kind == 1) {
         int cols = FONT_SHEETS[e->def].cols;
         *cx = (n % cols) * FONT_SHEETS[e->def].cw; *cy = (n / cols) * FONT_SHEETS[e->def].ch; *u = (unsigned)(FONT_SHEETS[e->def].first + n);
+        if (*u == 0x80) *u = 0x2605;   /* the star items.c draws into the sheet's last, empty cell */
         return;
     }
     *cx = n * FONT_ROWS[e->def].cw; *cy = 0; *u = (unsigned char)FONT_ROWS[e->def].chars[n];
@@ -2032,6 +2034,13 @@ static int fontimg_add(u64 img, int x, int y, int w, int h) {
         if (ent_first(img)) continue;
         Ent *e = ent_add(img, 0, 0, w * 4, h, 1, f);
         read_texels(x, y, 0, 0, w * 4, h, e->src);
+        if (f == 0) {   /* the star items.c draws into the sheet's empty last cell (0x80: v 24, u 248) */
+            u8 g[12][8];
+            int empty = 1;
+            for (int r = 0; r < 12; r++) for (int i = 0; i < 8; i++) empty &= e->src[(24 + r) * (w * 4) + 248 + i] == 0;
+            if (empty && items_star_glyph(g))
+                for (int r = 0; r < 12; r++) for (int i = 0; i < 8; i++) e->src[(24 + r) * (w * 4) + 248 + i] = g[r][i];
+        }
         e->f = gfont(1000 + f, FONT_SHEETS[f].ch);
         ent_learn(e); font_publish(e->f);
         rt_log("[ht] font sheet %016llx: em %.2f, baseline %.2f, width %.2f, stroke %.2f, bar %.2f, slant %.2f, digits %.2f", (unsigned long long)img, e->f->em[0], e->f->base[0], e->f->wfac, e->f->stroke, e->f->bar, e->f->slant, e->f->dig_w);

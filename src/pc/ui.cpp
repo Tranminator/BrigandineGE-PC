@@ -303,6 +303,11 @@ static void tab_system(void) {
     if (ImGui::Checkbox("No time limit", &ntl)) g_settings.no_time_limit = ntl;
     hint("The campaign has no deadline, as in Squirrel mode. The game's own turns left are kept "
          "(also in memory card saves) and count again when unticked.");
+    ImGui::Spacing();
+    bool golden = g_settings.golden_brigandine != 0;
+    if (ImGui::Checkbox("Golden Brigandine", &golden)) g_settings.golden_brigandine = golden;
+    hint("Dryst, Iscalio's ruler, wears Golden Brigandine: heavy armor, DEF +15, HP +15, "
+         "immune to abnormal status, flies. Untick to take it off, for the game's own balance.");
 }
 
 /* ---------------------------------------------------------------- Save tab */

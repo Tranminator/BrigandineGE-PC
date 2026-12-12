@@ -1,4 +1,4 @@
-/* No time limit (F2 > Cheats, on by default): the campaign runs without its deadline, as in the game's
+/* No time limit (F2 > System, on by default): the campaign runs without its deadline, as in the game's
  * own Squirrel mode.
  *
  * The game: D_800A63E4 = turns left (each turn is half a month; 0xFF = no limit, Squirrel mode). The

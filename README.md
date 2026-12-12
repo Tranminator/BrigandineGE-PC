@@ -104,6 +104,14 @@ item used up is not given back until Apply is pressed again.
 mode (the year stops at 220 and the months go on). The game's turns left are kept, also in memory card saves,
 so unticking the box (or loading the save in the original game) brings the deadline back where it stopped.
 
+**New items**: the game's item table is moved to free memory with room after its 148 items. The first new
+one is **★Golden Brigandine** (heavy armor, DEF +15, HP +15, immune to abnormal status like Pureblood Pin,
+flies like Wind Riders; a gold star before its name), worn by Dryst, Iscalio's ruler, while
+F2 > System > Golden Brigandine is ticked (the default; untick it for the game's own balance and it comes
+off). It is in his Armor/Accessory slot, does not go to the stock and cannot be taken off in EQUIP. A ruler
+may only wear accessories, which use that slot too, so Dryst wears nothing else (his EQUIP list is shown as
+not wearable). A memory card save keeps it on him; the original game would not know the item.
+
 **Starred monsters** (a gameplay change, for every kingdom): a summoned monster whose stats came out among
 the best 1% possible (each stat is the kind's base ± a roll: HP ±12, MP ±10, STR/INT/AGI ±5) gets a gold ★ in
 front of its name, on every screen that shows the name. Its level-ups keep the best of 3 rolls of the
@@ -130,7 +138,7 @@ Environment variables `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` 
 
 Debug env vars: `BRIG_TRACE=1` (per-second GPU stats), `BRIG_GPUTIME=1` (per-second GPU time per frame), `BRIG_HD_TRACE=1` (HD text), `BRIG_SHOT_DIR=<dir> BRIG_SHOT_EVERY=<n>`
 (BMP snapshots), `BRIG_INPUT="frame:hexmask,..."` (scripted pad input), `BRIG_SHOW_VRAM=1`,
-`BRIG_CDTRACE=1` (CD commands), `BRIG_SNDTRACE=1` (libsnd calls + active SPU voices), `BRIG_BGMTRACE=1` (songs loaded / sequences playing: which song of SE/BGMSEQ.BIN), `BRIG_BGM_FORCE=<0-30>` (every song load plays that song instead; see docs/disc_layout.md "Nhạc"), `BRIG_STAR_TRACE=1` (summon ratings, starred level-ups, star lists saved / loaded), `BRIG_STAR_FORCE=1` (every summon gets a star), `BRIG_STARS=0` (no stars: as the game), `BRIG_NO_TIME_LIMIT=0/1` (the F2 box), `BRIG_TIMELIMIT_TRACE=1` (turns left and each turn), `BRIG_STAR_RGB=rrggbb` (the star's tint, 80 = as drawn; default 907020 gold, 808080 white), `BRIG_RNGTRACE=1` (callers of the game's RNG), `BRIG_TEXTTRACE=1` (the game's string draws), `BRIG_WAV=<file.wav>`
+`BRIG_CDTRACE=1` (CD commands), `BRIG_SNDTRACE=1` (libsnd calls + active SPU voices), `BRIG_BGMTRACE=1` (songs loaded / sequences playing: which song of SE/BGMSEQ.BIN), `BRIG_BGM_FORCE=<0-30>` (every song load plays that song instead; see docs/disc_layout.md "Nhạc"), `BRIG_STAR_TRACE=1` (summon ratings, starred level-ups, star lists saved / loaded), `BRIG_STAR_FORCE=1` (every summon gets a star), `BRIG_STARS=0` (no stars: as the game), `BRIG_NO_TIME_LIMIT=0/1` (the F2 box), `BRIG_TIMELIMIT_TRACE=1` (turns left and each turn), `BRIG_ITEMS_TRACE=1` (new items: table, Golden Brigandine put on, battle units it flies; 2 = every battle unit), `BRIG_GOLDEN=0/1` (the F2 box), `BRIG_GOLDEN_KNIGHT=<name>` (another knight wears it, for tests), `BRIG_STAR_RGB=rrggbb` (the star's tint, 80 = as drawn; default 907020 gold, 808080 white), `BRIG_RNGTRACE=1` (callers of the game's RNG), `BRIG_TEXTTRACE=1` (the game's string draws), `BRIG_WAV=<file.wav>`
 (record audio output), `BRIG_MUTE_XA=1` (SPU only), `BRIG_REVERB_ONLY=1` (reverb wet signal only), `BRIG_MUTE_SPU=1` (XA only), `BRIG_KEYS="frame:KeyName,..."` (scripted keyboard keys), `BRIG_FAST=1` (unthrottled), `BRIG_SKIP_MOVIES=1`,
 `BRIG_SHOT_FROM`/`BRIG_SHOT_TO` (snapshot range), `BRIG_SLOW_MS=<n>` (simulate a slow machine), `BRIG_UI_TAB=<0-4>`, `BRIG_STATE_DIR=<dir>` (save-slot folder, for tests), `BRIG_SHADER=<name>`, `BRIG_SHADER_CFG=<file>`, `BRIG_SCALE=<1-8>` (internal resolution), `BRIG_NO_CAPTURE=1` / `BRIG_FAKE_CAPTURE=1` (scripted mouse tests: OS pointer / relative motion `Rel=dx;dy`, buttons `LClick` / `RBtn` / `MBtn` / `CClick` = Ctrl+click), `BRIG_POKE="frame:addr=value"` (write RAM), `BRIG_RAMDUMP="frame,..."` (2 MB RAM to `BRIG_DEBUG_DIR/ram_<frame>.bin`). `F10` (hardware renderer only) writes renderer diagnostics to
 `<pref>/debug/` (scaled vs software VRAM images) and `states/debug.state` (`BRIG_DEBUG_DIR` overrides the folder).

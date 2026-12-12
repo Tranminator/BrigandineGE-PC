@@ -74,3 +74,42 @@ imm:ov1:0x800CA5B8   # strategy: Organize EQUIP / ITEM item grid (item name + co
 !0x80048864      # a game save unpacked after loading: its star list is read back (stars.c)
 !0x80047D58      # a memory card save packed: with the real turns left while there is no time limit (timelimit.c)
 ov3:0x800B9724   # title: game start (new game / continue): the kept turns left forgotten (timelimit.c)
+
+# the item table (main 0x80081BCC): each lui 0x8008 + addiu 0x1BCC gives its copy with room for new items (items.c)
+imm:0x8002C714
+imm:0x8002C7E4
+imm:0x8002E550
+imm:0x8002FD60
+imm:0x80030BF4
+imm:0x80030C54
+imm:0x80030E1C
+imm:0x8003381C
+imm:0x80036530
+imm:0x80037564
+imm:0x8003C11C
+imm:0x8004A808
+imm:0x8004BA54
+imm:0x8004BAB0
+imm:ov1:0x800C4400
+imm:ov1:0x800C44B0
+imm:ov1:0x800C7EB0
+imm:ov1:0x800C80A4
+imm:ov1:0x800C8178
+imm:ov1:0x800C8384
+imm:ov1:0x800C84C4
+imm:ov1:0x800C919C
+imm:ov1:0x800C96F0
+imm:ov1:0x800CA584
+imm:ov1:0x800CA740
+imm:ov1:0x800CA840
+imm:ov1:0x800D6E74
+imm:ov1:0x800D6F84
+imm:ov1:0x800D7274
+imm:ov2:0x800C4F5C
+imm:ov2:0x800C50E8
+imm:ov2:0x800C5674
+imm:ov2:0x800D18AC
+ov1:0x800CA71C   # EQUIP list: one item type added; for Golden Brigandine's wearer none is wearable (items.c)
+!0x800365AC      # unit holds item id?: replaced so Golden Brigandine counts as Pureblood Pin (items.c)
+!0x8003C114      # battle unit from its items: Golden Brigandine flies like Wind Riders (items.c)
+!0x8002C78C      # STATUS / EQUIP stats from items: the same (items.c)

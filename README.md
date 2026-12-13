@@ -110,8 +110,8 @@ one is **★Brigandine** (heavy armor, DEF +15, HP +15, immune to abnormal statu
 like Wind Riders; a gold star before its name; its description reads "Status immune, Flying"). Nobody
 wears it at first (how it comes into the game is still to be added). EQUIP takes it off into the
 kingdom's stock and puts it on like any item, on any knight whose class may wear heavy armor (its stock
-count is kept apart from the game's 148, also in memory card saves). F2 > System > Brigandine armor (on
-by default) untick: it is taken out of the game.
+count is kept apart from the game's 148, also in memory card saves). F2 > System > Brigandine armor (off
+by default) ticks it in; unticked, it is taken out of the game.
 F2 > System > **Rulers: heavy armor and swords** (on by default): rulers (Prince ... Emperor), who may
 only wear accessories in the game, may also wear heavy armor and use swords (not great swords such as
 Claymore); computer rulers too. Unticked, what they already wear stays on. The original game would not

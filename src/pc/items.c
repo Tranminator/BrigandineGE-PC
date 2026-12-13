@@ -34,7 +34,7 @@
  * was another type) and main 8002C78C (the STATUS / EQUIP copy at 0x800ADC48: items +36 / +37,
  * movement type +28 = 0, changed-marks +34 |= 0x40). Both are replaced here by the game's function and
  * then the same for Brigandine.
- * F2 > System > Brigandine armor (settings golden_brigandine, on by default; BRIG_GOLDEN=0/1): when
+ * F2 > System > Brigandine armor (settings golden_brigandine, off by default; BRIG_GOLDEN=0/1): when
  * unticked the armor is taken out of the game (off every knight, out of every stock).
  *
  * Rulers' gear: the classes' item masks are ov1 data 0x800DA768 + class * 4, bit n = item type n; the

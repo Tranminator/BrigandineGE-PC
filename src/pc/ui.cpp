@@ -308,7 +308,7 @@ static void tab_system(void) {
     if (ImGui::Checkbox("Brigandine armor", &golden)) g_settings.golden_brigandine = golden;
     hint("The armor Brigandine (gold star): heavy armor, DEF +15, HP +15, immune to abnormal status, "
          "flies. It can be taken off in EQUIP and worn by any knight who may wear heavy armor. "
-         "Untick to take it out of the game, for its own balance.");
+         "Off by default. Unticked, it is out of the game (off every knight, out of every stock).");
     ImGui::Spacing();
     bool rg = g_settings.ruler_gear != 0;
     if (ImGui::Checkbox("Rulers: heavy armor and swords", &rg)) g_settings.ruler_gear = rg;

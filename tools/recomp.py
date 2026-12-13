@@ -319,6 +319,11 @@ class FuncGen:
                 return f"gte_ctc2(c, {rd}, {reg(rt)});"
             if rs & 0x10:
                 return f"gte_op(c, 0x{w & 0x1FFFFFF:07X}u);"
+        elif op in (0x20, 0x24, 0x28) and simm == 8:
+            # a byte at +8: a ruler's stock count of item id is block + id + 8 (rt.h rd8_o8: id 148 lives elsewhere)
+            if op == 0x28:
+                return f"wr8_o8({ea}, (u8){reg(rt)});"
+            return setreg(rt, f"(u32)(s8)rd8_o8({ea})" if op == 0x20 else f"rd8_o8({ea})")
         elif op == 0x20:
             return setreg(rt, f"(u32)(s8)rd8({ea})")
         elif op == 0x21:

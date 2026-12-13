@@ -1,43 +1,47 @@
 /* New items: the game's item table moved to free RAM with room after its 148 items, and the first new
- * one, Golden Brigandine (a gold star before its name: STAR_CHAR below), always worn by Dryst,
- * Iscalio's ruler.
+ * one, Brigandine (a gold star before its name: STAR_CHAR below), a heavy armor Dryst, Iscalio's ruler,
+ * wears at first.
  *
  * The game: the item table is main EXE data at 0x80081BCC, 148 items x 20 bytes:
- *   +0 name (pointer), +4 type (0 = used from the ITEM menu, 1..27 = equipment: 0x0F heavy armor ...),
- *   +5 special effect (0xFF = none), +6 STR, +7 INT, +8 AGI, +9 evasion, +10 DEF, +11 HP, +12 MP,
- *   +13 movement, +16 Trait (attack element), +18 Resist (u16 each: 5 elements x 3 bits, white, black, red,
- *   blue, green; low 2 bits the level, bit 2 negative).
+ *   +0 name (pointer), +4 type (0 = used from the ITEM menu, 1..27 = equipment: 2 sword, 0x0F heavy
+ *   armor ...), +5 special effect (0xFF = none), +6 STR, +7 INT, +8 AGI, +9 evasion, +10 DEF, +11 HP,
+ *   +12 MP, +13 movement, +16 Trait (attack element), +18 Resist.
  * Other data follows it at once, so the table cannot grow where it is. The game reaches it at 33 places,
  * each `lui 0x8008` + `addiu 0x1BCC`; those addiu are hook_list "imm:" entries and here give the base of
  * a copy in low RAM the game never uses (0x8000A000, room for 256 items), so item ids up to 255 (a
  * knight's item slot is one byte) can be read like the game's own.
- * Stock counts are 148 bytes in each ruler's 158-byte block (0x800ADD38 + ruler * 158, +8 + id); the
- * count of id 148 would be the block's byte +156, which is other data. A new item therefore never goes
- * to the stock: Golden Brigandine is exclusive, put on Dryst and kept on him.
  *
- * Knights (static table, 40 bytes each, Dryst at 0x80097478): +0 name, +4 class, +28 the weapon slot,
- * +29 the armor / accessory slot (0xFF = empty; the UNITS list shows them as its Weapon and
- * Armor/Accessory columns, and EQUIP puts an item in the slot of its kind). Golden Brigandine is armor, so
- * it is kept in the second slot. A ruler's class (Prince ... Emperor) may only wear accessories, which
- * use that slot too: Dryst wears nothing else. The EQUIP screen (ov1 800C8530) lists only ids < 148, so
- * the armor is not in its list and cannot be taken off; for its wearer every item of the list is shown
- * as not wearable (hook on the list builder ov1 800CA71C), so nothing replaces it there.
- * Every frame here: while Dryst wears it, bytes +156 / +157 of each ruler block are noted; if anything
- * takes it off (the game may then count it into byte +156), they are put back and the armor goes on
- * again; an item found in its slot goes back to Iscalio's stock.
+ * Stock: each ruler's 158-byte block (0x800ADD38 + ruler * 158) has 148 counts, +8 + id; the count of
+ * id 148 would be the block's +156, which is other data. Every count is read and written as a byte at
+ * offset 8 from block + id, so recomp.py makes each byte access at offset 8 rt.h rd8_o8 / wr8_o8, which
+ * send block + 156 reached that way to items_stock148() here (6 bytes in low RAM, STOCK). Lists of the
+ * stock stop at id 148 (slti 148): the EQUIP list's (ov1 800CA7D4, hook_list imm:) goes to 149. The
+ * game's card save holds 148 counts: the 6 counts of id 148 are kept in the save file after it
+ * (items_card_*, called from stars.c, which does the same for the monsters' stars).
+ *
+ * Knights (static table 0x800973B0, 114 x 40 bytes, Dryst the 6th): +0 name, +4 class, +28 the weapon
+ * slot, +29 the armor / accessory slot (0xFF = empty). Brigandine is put on Dryst when it is nowhere: no
+ * knight wears it (nor the EQUIP copy, 0x800ADC48 +36 / +37) and no ruler has it in stock: a new game,
+ * a save made before it existed. EQUIP (ov1 800C8530) takes it off and puts it on like any item; who
+ * may wear it is the class mask of heavy armor. A computer-run Iscalio keeps it on Dryst (its AI never
+ * picks ids past 147 from the stock).
  * Like Pureblood Pin (id 23, effect 0x10) it makes its wearer immune to abnormal status: every status
- * (Beguile, Poison, Stun, Dumb, Solid ...) goes on through main 800365E0, which first asks main
- * 800365AC(battle unit, id) whether the unit holds item 23 (+70 / +71 its two items); that function is
- * replaced here so Golden Brigandine counts as the Pin.
+ * goes on through main 800365E0, which first asks main 800365AC(battle unit, id) whether the unit holds
+ * item 23 (+70 / +71 its two items); that function is replaced here so Brigandine counts as the Pin.
  * It also flies, like Volundr's Wings (30) and Wind Riders (136): the game gives flight by those ids, in
  * main 8003C114 (a battle unit from its items: movement type +74 = 0, and unit +0 |= 0x200000 when it
  * was another type) and main 8002C78C (the STATUS / EQUIP copy at 0x800ADC48: items +36 / +37,
  * movement type +28 = 0, changed-marks +34 |= 0x40). Both are replaced here by the game's function and
- * then the same for Golden Brigandine.
- * F2 > System > Golden Brigandine (settings golden_brigandine, on by default; BRIG_GOLDEN=0/1 overrides): when
- * unticked the armor comes off Dryst (his slot is left empty) and counts for nothing.
- * Debug: BRIG_ITEMS_TRACE=1 logs the moves (2: every battle unit); BRIG_GOLDEN_KNIGHT=<name> puts the armor on another knight
- * instead (tests: one in a castle at hand). */
+ * then the same for Brigandine.
+ * F2 > System > Brigandine armor (settings golden_brigandine, on by default; BRIG_GOLDEN=0/1): when
+ * unticked the armor is taken out of the game (off every knight, out of every stock).
+ *
+ * Rulers' gear: the classes' item masks are ov1 data 0x800DA768 + class * 4, bit n = item type n; the
+ * ruler classes (36 Prince .. 41 Emperor) have 0x200002, accessories only (types 1 and 0x15). F2 >
+ * System > "Rulers: heavy armor and swords" (ruler_gear, on by default; BRIG_RULER_GEAR) adds heavy
+ * armor (0x0F) and swords (2), for the player's EQUIP and the computer's alike.
+ * Debug: BRIG_ITEMS_TRACE=1 logs the moves (2: every battle unit); BRIG_GOLDEN_KNIGHT=<name> puts the
+ * armor on another knight instead of Dryst. */
 #include "rt.h"
 #include "cheats.h"
 #include "settings.h"
@@ -55,7 +59,7 @@
 #define TABLE_LUI    0x80080000u                    /* the game's lui; its addiu 0x1BCC becomes TABLE - this */
 
 #define GOLDEN_ID       148
-#define GOLDEN_NAME     "Golden Brigandine"
+#define GOLDEN_NAME     "Brigandine"
 
 /* the gold star before its name: the game's ASCII text (the English patch, main 8006F6BC: a character's
  * width from the byte table 0x8006F6C8 + c, its 8x12 cell from the STAY.BIN font sheet at VRAM 960,256,
@@ -70,7 +74,9 @@
 #define CELL_X       (SHEET_X + 248 / 4)            /* cell 0x80: row 3 (v 24), u 248: 2 halfwords */
 #define CELL_Y       (SHEET_Y + 24)
 
-#define DRYST        0x80097478u                    /* Dryst's knight record (knights: 40 bytes each) */
+#define KNIGHTS      0x800973B0u                    /* the knight table: 114 x 40 bytes */
+#define KNIGHT_COUNT 114
+#define DRYST        0x80097478u                    /* Dryst's knight record */
 #define KNIGHT_SIZE  40
 #define WEAPON       28                             /* item slots in a knight record */
 #define ARMOR        29
@@ -79,6 +85,12 @@
 #define RULERS       0x800ADD38u
 #define RULER_SIZE   158
 #define ISCALIO      4
+#define PLAYER       0x800A5FECu                    /* the player's kingdom (s32) */
+#define STOCK        0x8000B480u                    /* the 6 rulers' counts of id 148 (after the names) */
+#define CLASS_MASKS  0x800DA768u                    /* ov1 data: item types each class may use */
+#define RULER_CLASS  36                             /* 36 Prince .. 41 Emperor */
+#define RULER_MASK   0x00200002u                    /* the game's: accessories (types 1, 0x15) */
+#define RULER_GEAR   (RULER_MASK | 1u << 2 | 1u << 0x0F)   /* + swords, heavy armor */
 
 static int trace(void) {
     static int on = -1;
@@ -91,12 +103,12 @@ static void wr_str(u32 a, const char *s) { do wr8(a++, (u8)*s); while (*s++); }
 /* the copy is made (again) whenever it is missing or out of date: at boot, after anything that clears low
  * RAM, and after a save state made by a build whose new items differed (KEEP_VER is bumped then) */
 #define TABLE_VER    0x8000B3FCu                    /* last word before the names: the copy's version */
-#define KEEP_VER     0x49544D04u                    /* "ITM" + 4: Golden Brigandine, star in its name, no Resist (bump on table changes) */
+#define KEEP_VER     0x49544D05u                    /* "ITM" + 5: Brigandine, star in its name, no Resist (bump on table changes) */
 static void table_ready(void) {
     if (rd32(TABLE_VER) == KEEP_VER && rd32(TABLE) == rd32(GAME_TABLE)) return;
     for (u32 i = 0; i < GAME_COUNT * ITEM_SIZE; i += 4) wr32(TABLE + i, rd32(GAME_TABLE + i));
     for (u32 i = GAME_COUNT * ITEM_SIZE; i < 256 * ITEM_SIZE; i += 4) wr32(TABLE + i, 0);
-    wr8(NAMES, STAR_CHAR);                          /* "\x80Golden Brigandine": the star, then the name */
+    wr8(NAMES, STAR_CHAR);                          /* "\x80Brigandine": the star, then the name */
     wr_str(NAMES + 1, GOLDEN_NAME);
     u32 e = TABLE + GOLDEN_ID * ITEM_SIZE;
     wr32(e, NAMES);
@@ -108,9 +120,13 @@ static void table_ready(void) {
     if (trace()) rt_log("[items] table at %08X, %s = id %d", TABLE, GOLDEN_NAME, GOLDEN_ID);
 }
 
-/* hook_list "imm:" addiu 0x1BCC (the item table's low half): the moved table */
+/* hook_list "imm:" addiu 0x1BCC (the item table's low half): the moved table; ov1 800CA7D4 slti 148
+ * (the EQUIP / ITEM list of the stock): 149 with Brigandine */
 int items_imm(u32 addr, s32 *value) {
-    (void)addr;
+    if (addr == 0x800CA7D4u && *value == GAME_COUNT) {
+        *value = GAME_COUNT + (g_settings.golden_brigandine ? 1 : 0);
+        return 1;
+    }
     if (*value != 0x1BCC) return 0;
     table_ready();
     *value = (s32)(TABLE - TABLE_LUI);
@@ -139,55 +155,95 @@ static u32 wearer(void) {
     return 0;
 }
 
-static void star_cell(void);
-void items_vblank(void) {
-    if (g_settings.golden_brigandine) {
-        star_cell();
-        if (rd8(WIDTHS + STAR_CHAR) != STAR_WIDTH) wr8(WIDTHS + STAR_CHAR, STAR_WIDTH);   /* (main EXE code there: never run from RAM) */
-    }
-    static u8 tail[6][2];
-    static int tail_ok;
-    u32 k = cheat_in_game() ? wearer() : 0;
-    if (!k) { tail_ok = 0; return; }
-    table_ready();
-    u8 a = rd8(k + WEAPON), b = rd8(k + ARMOR);
-    if (!g_settings.golden_brigandine) {               /* unticked: off him, the slot left empty */
-        if (b == GOLDEN_ID) {
-            wr8(k + ARMOR, EMPTY);
-            if (trace()) rt_log("[items] %s taken off", GOLDEN_NAME);
-        }
-        if (a == GOLDEN_ID) wr8(k + WEAPON, EMPTY);
-        tail_ok = 0;
-        return;
-    }
-    if (b == GOLDEN_ID) {
-        for (int r = 0; r < 6; r++)
-            for (int i = 0; i < 2; i++) tail[r][i] = rd8(RULERS + r * RULER_SIZE + 156 + i);
-        tail_ok = 1;
-        return;
-    }
-    if (tail_ok)                                    /* undo a count the game may have made for it */
-        for (int r = 0; r < 6; r++)
-            for (int i = 0; i < 2; i++) wr8(RULERS + r * RULER_SIZE + 156 + i, tail[r][i]);
-    if (a == GOLDEN_ID) wr8(k + WEAPON, EMPTY);        /* an earlier build put it in the weapon slot */
-    if (b != EMPTY) {
+/* rt.h rd8_o8 / wr8_o8: a ruler's count of id 148 */
+u8 *items_stock148(u32 ruler) { return (u8 *)ram_ptr(STOCK + ruler); }
+
+static const char *knight_name(u32 k) { return (const char *)ram_ptr(rd32(k)); }
+
+/* on knight k (its armor / accessory slot; what was there goes to Iscalio's stock) */
+static void put_on(u32 k) {
+    u8 b = rd8(k + ARMOR);
+    if (b != EMPTY && b < GAME_COUNT) {
         u32 c = RULERS + ISCALIO * RULER_SIZE + 8 + b;
-        if (b < GAME_COUNT && rd8(c) < 99) wr8(c, rd8(c) + 1);
+        if (rd8(c) < 99) wr8(c, rd8(c) + 1);
         if (trace()) rt_log("[items] item %u back to Iscalio's stock", b);
     }
     wr8(k + ARMOR, GOLDEN_ID);
-    if (trace()) rt_log("[items] %s put on %s (slots were %02X %02X)", GOLDEN_NAME, (const char *)g_ram + (rd32(k) & (RAM_SIZE - 1)), a, b);
+    if (trace()) rt_log("[items] %s put on %s (slot was %02X)", GOLDEN_NAME, knight_name(k), b);
 }
 
-/* ov1 800CA71C(type, not wearable): adds the stock items of one type to the EQUIP list. For the armor's
- * wearer all are not wearable: the one slot a ruler may use is the armor's. */
-void hook_f_ov1_800CA71C(Ctx *c) {
+/* the ruler classes' item masks (ov1 data, when ov1 is the one loaded: its first and 36th masks) */
+static void ruler_gear(void) {
+    if (rd32(CLASS_MASKS) != 0x003A800Au || rd32(CLASS_MASKS + 35 * 4) != 0x003D0202u) return;
+    u32 want = g_settings.ruler_gear ? RULER_GEAR : RULER_MASK;
+    for (int i = 0; i < 6; i++) {
+        u32 a = CLASS_MASKS + (RULER_CLASS + i) * 4, v = rd32(a);
+        if (v != want && (v == RULER_MASK || v == RULER_GEAR)) {
+            wr32(a, want);
+            if (trace() && i == 0) rt_log("[items] rulers' gear %s", g_settings.ruler_gear ? "+ heavy armor, swords" : "as the game's");
+        }
+    }
+}
+
+static void star_cell(void);
+void items_vblank(void) {
+    int on = g_settings.golden_brigandine;
+    if (on) {
+        star_cell();
+        if (rd8(WIDTHS + STAR_CHAR) != STAR_WIDTH) wr8(WIDTHS + STAR_CHAR, STAR_WIDTH);   /* (main EXE code there: never run from RAM) */
+    }
+    ruler_gear();
+    static int nowhere;                             /* frames with the armor nowhere */
+    if (!cheat_in_game()) { nowhere = 0; return; }
+    table_ready();
+    int worn = 0, stocked = 0;
+    for (int i = 0; i < KNIGHT_COUNT; i++) {
+        u32 k = KNIGHTS + (u32)i * KNIGHT_SIZE;
+        if (rd8(k + WEAPON) == GOLDEN_ID) wr8(k + WEAPON, EMPTY);       /* (never a weapon) */
+        if (rd8(k + ARMOR) != GOLDEN_ID) continue;
+        if (on) { worn++; continue; }
+        wr8(k + ARMOR, EMPTY);
+        if (trace()) rt_log("[items] %s taken off %s (unticked)", GOLDEN_NAME, knight_name(k));
+    }
+    for (int r = 0; r < 6; r++) {
+        if (!on && rd8(STOCK + r)) wr8(STOCK + r, 0);
+        stocked += rd8(STOCK + r);
+    }
+    if (!on) { nowhere = 0; return; }
+    if (rd8(EQUIP_UNIT + 36) == GOLDEN_ID || rd8(EQUIP_UNIT + 37) == GOLDEN_ID) worn++;
     u32 k = wearer();
-    if (k && rd8(k + ARMOR) == GOLDEN_ID && rd32(EQUIP_UNIT) == rd32(k)) c->r[5] = 1;
+    if (!k) return;
+    if (rd8(STOCK + ISCALIO) && (s32)rd32(PLAYER) != ISCALIO && rd8(k + ARMOR) != GOLDEN_ID) {
+        wr8(STOCK + ISCALIO, rd8(STOCK + ISCALIO) - 1);  /* a computer-run Iscalio: back on Dryst */
+        put_on(k);
+        return;
+    }
+    if (worn || stocked) { nowhere = 0; return; }
+    if (++nowhere < 3) return;
+    nowhere = 0;
+    put_on(k);
+}
+
+/* the card save: after the game's data, at the file's end, the counts of id 148 (stars.c calls these) */
+#define CARD_TAIL 12                                /* tag 'B', the save's XOR byte and size low byte, 6 counts, 2 spare, XOR */
+u32 items_card_room(void) { return CARD_TAIL; }
+void items_card_block(u8 *blk, u8 save_xor, u8 save_size) {
+    memset(blk, 0, CARD_TAIL);
+    blk[0] = 'B'; blk[1] = save_xor; blk[2] = save_size;
+    for (int r = 0; r < 6; r++) blk[3 + r] = rd8(STOCK + r);
+    for (int i = 0; i < CARD_TAIL - 1; i++) blk[CARD_TAIL - 1] ^= blk[i];
+    if (trace()) rt_log("[items] card save: %s in stock %u %u %u %u %u %u", GOLDEN_NAME, blk[3], blk[4], blk[5], blk[6], blk[7], blk[8]);
+}
+void items_card_read(const u8 *blk, u8 save_xor, u8 save_size) {
+    u8 x = 0;
+    for (int i = 0; i < CARD_TAIL; i++) x ^= blk ? blk[i] : 0;
+    int ok = blk && blk[0] == 'B' && blk[1] == save_xor && blk[2] == save_size && x == 0;
+    for (int r = 0; r < 6; r++) wr8(STOCK + r, ok ? blk[3 + r] : 0);
+    if (trace()) rt_log("[items] card load: %s", ok ? "stock of id 148 read" : "no block, stock of id 148 empty");
 }
 
 /* main 800365AC(battle unit, id): 1 when one of the unit's two items (+70 / +71) is id. Replaced: asked
- * for Pureblood Pin (23), Golden Brigandine answers too while ticked. */
+ * for Pureblood Pin (23), Brigandine answers too while ticked. */
 int hook_f_main_800365AC(Ctx *c) {
     u32 u = c->r[4], id = c->r[5];
     int has = rd8(u + 70) == id || rd8(u + 71) == id;
@@ -228,7 +284,7 @@ int hook_f_main_8002C78C(Ctx *c) {                  /* the STATUS / EQUIP copy: 
     return 1;
 }
 
-/* stars.c: a string led by the star character (Golden Brigandine's name, wherever the game has it): its
+/* stars.c: a string led by the star character (Brigandine's name, wherever the game has it): its
  * first sprite is tinted gold */
 int items_star_name(u32 str) { return rd8(str) == STAR_CHAR; }
 

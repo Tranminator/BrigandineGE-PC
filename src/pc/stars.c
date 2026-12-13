@@ -252,7 +252,7 @@ static u32 mon_rec(u32 v) { return MON_TABLE + v / 140 * MON_KINGDOM + v % 140 *
 void f_main_80047AC0(Ctx *c);
 int hook_f_main_80047AC0(Ctx *c) {
     static int inside;
-    if (inside || !stars_on()) return 0;
+    if (inside) return 0;
     char name[24];
     u32 chan = c->r[4] ? 0x10 : 0, buf = c->r[6];
     int ours = save_name(c->r[5], name);
@@ -261,8 +261,14 @@ int hook_f_main_80047AC0(Ctx *c) {
     c->r[29] = sp; c->r[31] = ra;
     if (!ours || c->r[2] == 0) return 1;
     u32 data = buf + 0x100, size = rd16(data + 0xA), ofs = 0x100 + size + 1;
-    if (ofs + 4 > SAVE_FILE_SIZE) return 1;
-    u32 room = SAVE_FILE_SIZE - ofs - 4;                /* bytes for the stars */
+    u32 tail = items_card_room();                      /* the file's last bytes: the stock of the new item (items.c) */
+    if (ofs + tail <= SAVE_FILE_SIZE) {
+        u8 ib[32];
+        items_card_block(ib, (u8)rd8(data + size), (u8)size);
+        memcard_file_bytes(chan, name, SAVE_FILE_SIZE - tail, ib, tail, 1);
+    }
+    if (!stars_on() || ofs + 4 + tail > SAVE_FILE_SIZE) return 1;
+    u32 room = SAVE_FILE_SIZE - ofs - 4 - tail;         /* bytes for the stars */
     u8 bits[105] = {0}; u16 list[MON_ALL]; u32 n = 0, nb = 0;
     for (u32 v = 0; v < MON_ALL; v++) {
         u32 rec = mon_rec(v);
@@ -302,11 +308,19 @@ void f_main_80048864(Ctx *c);
 int hook_f_main_80048864(Ctx *c) {
     static int inside;
     if (!inside) timelimit_forget();   /* (timelimit.c: the save brings its own turns left) */
-    if (inside || !stars_on()) return 0;
+    if (inside) return 0;
     u32 data = c->r[4];
     u32 sp = c->r[29], ra = c->r[31];
     inside = 1; f_main_80048864(c); inside = 0;
     c->r[29] = sp; c->r[31] = ra;
+    {                                                   /* the new item's stock (items.c), at the file's end */
+        u32 size = rd16(data + 0xA), tail = items_card_room();
+        u8 ib[32];
+        int got = s_read_ok && 0x100 + size + 1 + tail <= SAVE_FILE_SIZE &&
+                  memcard_file_bytes(s_read_chan, s_read_name, SAVE_FILE_SIZE - tail, ib, tail, 0);
+        items_card_read(got ? ib : NULL, (u8)rd8(data + size), (u8)size);
+    }
+    if (!stars_on()) return 1;
     for (u32 v = 0; v < MON_ALL; v++) wr8(mon_rec(v) + 0x15, rd8(mon_rec(v) + 0x15) & ~STAR_BIT);   /* only from the block */
     if (!s_read_ok) return 1;
     u32 size = rd16(data + 0xA), ofs = 0x100 + size + 1;

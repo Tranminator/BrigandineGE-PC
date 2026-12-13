@@ -109,7 +109,7 @@ imm:ov2:0x800C4F5C
 imm:ov2:0x800C50E8
 imm:ov2:0x800C5674
 imm:ov2:0x800D18AC
-ov1:0x800CA71C   # EQUIP list: one item type added; for Golden Brigandine's wearer none is wearable (items.c)
-!0x800365AC      # unit holds item id?: replaced so Golden Brigandine counts as Pureblood Pin (items.c)
-!0x8003C114      # battle unit from its items: Golden Brigandine flies like Wind Riders (items.c)
+imm:ov1:0x800CA7D4   # EQUIP / ITEM list of the stock: slti 148, 149 with the armor Brigandine (id 148, items.c)
+!0x800365AC      # unit holds item id?: replaced so Brigandine counts as Pureblood Pin (items.c)
+!0x8003C114      # battle unit from its items: Brigandine flies like Wind Riders (items.c)
 !0x8002C78C      # STATUS / EQUIP stats from items: the same (items.c)

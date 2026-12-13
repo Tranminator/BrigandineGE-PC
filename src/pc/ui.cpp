@@ -305,9 +305,16 @@ static void tab_system(void) {
          "(also in memory card saves) and count again when unticked.");
     ImGui::Spacing();
     bool golden = g_settings.golden_brigandine != 0;
-    if (ImGui::Checkbox("Golden Brigandine", &golden)) g_settings.golden_brigandine = golden;
-    hint("Dryst, Iscalio's ruler, wears Golden Brigandine: heavy armor, DEF +15, HP +15, "
-         "immune to abnormal status, flies. Untick to take it off, for the game's own balance.");
+    if (ImGui::Checkbox("Brigandine armor", &golden)) g_settings.golden_brigandine = golden;
+    hint("The armor Brigandine (gold star): heavy armor, DEF +15, HP +15, immune to abnormal status, "
+         "flies. Dryst, Iscalio's ruler, wears it first; it can be taken off in EQUIP and worn by any "
+         "knight who may wear heavy armor. Untick to take it out of the game, for its own balance.");
+    ImGui::Spacing();
+    bool rg = g_settings.ruler_gear != 0;
+    if (ImGui::Checkbox("Rulers: heavy armor and swords", &rg)) g_settings.ruler_gear = rg;
+    hint("Rulers (Prince, Lord, Queen, Runeweaver, Mad Monarch, Emperor) may also wear heavy armor and "
+         "use swords, besides accessories. Computer rulers too. Untick for the game's own rule "
+         "(what they already wear stays on).");
 }
 
 /* ---------------------------------------------------------------- Save tab */

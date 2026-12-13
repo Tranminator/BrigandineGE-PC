@@ -292,32 +292,118 @@ static void tab_controls(void) {
     }
 }
 
+/* "?" after the item before it: hovering names it, a click opens a popup with a title and body() */
+template <class F> static void help(const char *id, const char *title, F body, float width = 480) {
+    ImGui::SameLine();
+    ImGui::PushID(id);
+    if (ImGui::SmallButton("?")) ImGui::OpenPopup("help");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("About: %s", title);
+    ImGui::SetNextWindowSize(ImVec2(width, 0));
+    if (ImGui::BeginPopup("help")) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
+        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.35f, 1), "%s", title);
+        ImGui::Separator();
+        ImGui::Spacing();
+        body();
+        ImGui::PopStyleVar();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+}
+static void help_text(const char *t) { ImGui::TextWrapped("%s", t); }
+static void help_point(const char *label, const char *t) {   /* a bullet, the label brighter, its text under it */
+    ImGui::Bullet();
+    ImGui::TextColored(ImVec4(0.85f, 0.88f, 1, 1), "%s", label);
+    ImGui::Indent(ImGui::GetTreeNodeToLabelSpacing());   /* the text under the label, lined up */
+    ImGui::TextWrapped("%s", t);
+    ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
+}
+static void help_note(const char *t) {
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", t);
+    ImGui::PopStyleColor();
+}
+
 static void tab_system(void) {
     static const char *names[] = { "Original CD speed", "Fast" };
     int fl = g_settings.fast_load;
+    ImGui::SetNextItemWidth(220);
     if (ImGui::Combo("Loading", &fl, names, IM_ARRAYSIZE(names))) g_settings.fast_load = fl;
-    hint("Original: disc reads take as long as on a PS1 (2x CD drive), so loading screens such as the "
-         "castle name and \"Now Loading\" stay up like on the console. Fast: data loads instantly.");
+    help("loading", "Loading", [] {
+        help_point("Original CD speed", "Disc reads take as long as on a PS1 (2x CD drive), so loading "
+                   "screens such as the castle name and \"Now Loading\" stay up like on the console.");
+        help_point("Fast", "Data loads instantly.");
+    });
     ImGui::Spacing();
+
     bool ntl = g_settings.no_time_limit != 0;
     if (ImGui::Checkbox("No time limit", &ntl)) g_settings.no_time_limit = ntl;
-    hint("The campaign has no deadline, as in Squirrel mode. The game's own turns left are kept "
-         "(also in memory card saves) and count again when unticked.");
+    help("ntl", "No time limit", [] {
+        help_text("The campaign has no deadline, as in the game's own Squirrel mode.");
+        help_note("The game's turns left are kept (also in memory card saves) and count again when unticked.");
+    });
     ImGui::Spacing();
+
     bool golden = g_settings.golden_brigandine != 0;
     if (ImGui::Checkbox("Brigandine armor", &golden)) g_settings.golden_brigandine = golden;
-    hint("The armor Brigandine (gold star): heavy armor, DEF +15, HP +15, immune to abnormal status, "
-         "flies. It can be taken off in EQUIP and worn by any knight who may wear heavy armor. "
-         "Off by default. Unticked, it is out of the game (off every knight, out of every stock).");
+    help("golden", "Brigandine armor", [] {
+        help_text("A new heavy armor, shown with a gold star before its name.");
+        ImGui::Spacing();
+        if (ImGui::BeginTable("stats", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 110);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+            static const char *rows[][2] = { { "Type", "Heavy armor" }, { "DEF", "+15" }, { "HP", "+15" },
+                                             { "Effect", "Immune to abnormal status" }, { "Movement", "Flies" } };
+            for (auto &r : rows) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", r[0]);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(r[1]);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        help_point("In EQUIP", "Taken off and put on like any item, by any knight who may wear heavy armor.");
+        help_point("At the start", "Nobody has it.");
+        help_note("Off by default. Unticked, it is out of the game: off every knight, out of every stock.");
+    });
     ImGui::Spacing();
+
     bool rg = g_settings.ruler_gear != 0;
     if (ImGui::Checkbox("Special classes: base class equipment", &rg)) g_settings.ruler_gear = rg;
-    hint("The classes only one knight has use a base class's equipment, besides accessories (the class "
-         "itself is unchanged): Lance (Prince, King) Paladin + great swords, Vaynard (Lord) Samurai + axes, "
-         "Lyonesse (Queen) Saint + whips, Cai (Runeweaver) Rune Caster + maces, Dryst (Mad Monarch, Mad "
-         "Tyrant) Black Knight + axes, Zemeckis (Emperor) Black Knight + great swords, Cador (Death Knight) "
-         "Black Knight with axes instead of swords, Iria (Killer Doll) Valkyrie, Dinadan (Blade Master) "
-         "Paladin. Computer knights too. Untick for the game's own rule (what they already wear stays on).");
+    help("gear", "Special classes: base class equipment", [] {
+        help_text("The classes only one knight has may wear only accessories in the game. Ticked, each uses "
+                  "the equipment of a base class (accessories still included). Only the equipment changes: "
+                  "the class, its stats and its spells stay the same.");
+        ImGui::Spacing();
+        static const char *rows[][3] = {
+            { "Lance", "Prince, King", "Paladin + great swords" },
+            { "Vaynard", "Lord", "Samurai + axes" },
+            { "Lyonesse", "Queen", "Saint + whips" },
+            { "Cai", "Runeweaver", "Rune Caster + maces" },
+            { "Dryst", "Mad Monarch, Mad Tyrant", "Black Knight + axes" },
+            { "Zemeckis", "Emperor", "Black Knight + great swords" },
+            { "Cador", "Death Knight", "Black Knight, axes instead of swords" },
+            { "Iria", "Killer Doll", "Valkyrie" },
+            { "Dinadan", "Blade Master", "Paladin" },
+        };
+        if (ImGui::BeginTable("gear", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit)) {
+            ImGui::TableSetupColumn("Knight");
+            ImGui::TableSetupColumn("Class");
+            ImGui::TableSetupColumn("Equipment of", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+            for (auto &r : rows) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(r[0]);
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", r[1]);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(r[2]);
+            }
+            ImGui::EndTable();
+        }
+        help_note("The game has no Wizard or Avenger class: Rune Caster and Black Knight stand for them. "
+                  "Computer knights follow the same rule. Unticked: the game's own rule (what they already "
+                  "wear stays on).");
+    }, 560);
 }
 
 /* ---------------------------------------------------------------- Save tab */

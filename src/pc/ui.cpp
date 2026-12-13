@@ -311,9 +311,11 @@ static void tab_system(void) {
          "Off by default. Unticked, it is out of the game (off every knight, out of every stock).");
     ImGui::Spacing();
     bool rg = g_settings.ruler_gear != 0;
-    if (ImGui::Checkbox("Rulers: heavy armor and swords", &rg)) g_settings.ruler_gear = rg;
-    hint("Rulers (Prince, Lord, Queen, Runeweaver, Mad Monarch, Emperor) may also wear heavy armor and "
-         "use swords, besides accessories. Computer rulers too. Untick for the game's own rule "
+    if (ImGui::Checkbox("Rulers: base class equipment", &rg)) g_settings.ruler_gear = rg;
+    hint("Each ruler uses a base class's equipment plus one weapon kind, besides accessories: "
+         "Lance (Prince) Paladin + great swords, Vaynard (Lord) Samurai + swords, Lyonesse (Queen) "
+         "Saint + whips, Cai (Runeweaver) Rune Caster + maces, Dryst (Mad Monarch) Black Knight + axes, "
+         "Zemeckis (Emperor) Black Knight + bows. Computer rulers too. Untick for the game's own rule "
          "(what they already wear stays on).");
 }
 

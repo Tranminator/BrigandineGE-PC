@@ -39,8 +39,10 @@
  *
  * Rulers' gear: the classes' item masks are ov1 data 0x800DA768 + class * 4, bit n = item type n; the
  * ruler classes (36 Prince .. 41 Emperor) have 0x200002, accessories only (types 1 and 0x15). F2 >
- * System > "Rulers: heavy armor and swords" (ruler_gear, on by default; BRIG_RULER_GEAR) adds heavy
- * armor (0x0F) and swords (2), for the player's EQUIP and the computer's alike.
+ * System > "Rulers: base class equipment" (ruler_gear, on by default; BRIG_RULER_GEAR) gives each the
+ * equipment of a base class plus one item type (RULER_BASE), for the player's EQUIP and the computer's
+ * alike: Prince = Paladin + great swords, Lord = Samurai + swords, Queen = Saint + whips, Runeweaver =
+ * Rune Caster + maces, Mad Monarch = Black Knight + axes, Emperor = Black Knight + bows.
  * Debug: BRIG_ITEMS_TRACE=1 logs the moves (2: every battle unit); BRIG_GOLDEN_KNIGHT=<name> gives the
  * armor to that knight whenever it is nowhere (tests). */
 #include "rt.h"
@@ -91,7 +93,17 @@
 #define CLASS_MASKS  0x800DA768u                    /* ov1 data: item types each class may use */
 #define RULER_CLASS  36                             /* 36 Prince .. 41 Emperor */
 #define RULER_MASK   0x00200002u                    /* the game's: accessories (types 1, 0x15) */
-#define RULER_GEAR   (RULER_MASK | 1u << 2 | 1u << 0x0F)   /* + swords, heavy armor */
+#define OLD_GEAR     (RULER_MASK | 1u << 2 | 1u << 0x0F)   /* an earlier build's: + swords, heavy armor */
+/* each ruler class takes a base class's equipment, plus one more item type (user's choice, 2026-12-14);
+ * the game has no Wizard / Avenger: Rune Caster and Black Knight stand for them */
+static const struct { u8 base, extra; } RULER_BASE[6] = {
+    { 6, 3 },     /* 36 Prince (Lance): Paladin + great swords */
+    { 3, 2 },     /* 37 Lord (Vaynard): Samurai + swords */
+    { 35, 11 },   /* 38 Queen (Lyonesse): Saint + whips */
+    { 10, 10 },   /* 39 Runeweaver (Cai): Rune Caster + maces */
+    { 7, 5 },     /* 40 Mad Monarch (Dryst): Black Knight + axes */
+    { 7, 7 },     /* 41 Emperor (Zemeckis): Black Knight + bows */
+};
 
 static int trace(void) {
     static int on = -1;
@@ -193,12 +205,13 @@ static void put_on(u32 k) {
 /* the ruler classes' item masks (ov1 data, when ov1 is the one loaded: its first and 36th masks) */
 static void ruler_gear(void) {
     if (rd32(CLASS_MASKS) != 0x003A800Au || rd32(CLASS_MASKS + 35 * 4) != 0x003D0202u) return;
-    u32 want = g_settings.ruler_gear ? RULER_GEAR : RULER_MASK;
     for (int i = 0; i < 6; i++) {
+        u32 gear = rd32(CLASS_MASKS + RULER_BASE[i].base * 4u) | RULER_MASK | 1u << RULER_BASE[i].extra;
+        u32 want = g_settings.ruler_gear ? gear : RULER_MASK;
         u32 a = CLASS_MASKS + (RULER_CLASS + i) * 4, v = rd32(a);
-        if (v != want && (v == RULER_MASK || v == RULER_GEAR)) {
+        if (v != want && (v == RULER_MASK || v == OLD_GEAR || v == gear)) {
             wr32(a, want);
-            if (trace() && i == 0) rt_log("[items] rulers' gear %s", g_settings.ruler_gear ? "+ heavy armor, swords" : "as the game's");
+            if (trace()) rt_log("[items] ruler class %d gear %06X", RULER_CLASS + i, want);
         }
     }
 }

@@ -113,24 +113,79 @@ static bool slider_pct(const char *label, int *v) {
 }
 
 /* mouse help, shown by the ? button next to "Mouse control" */
-static const char *MOUSE_HELP =
-    "The mouse drives the game's own cursor (one pointer). It is released while this window is open or the game is in the background.\n"
-    "\n"
-    "Buttons: left = Circle, right = Cross (back), middle = Triangle, wheel = Up / Down. Start = right click on a map with the free cursor, or a side button.\n"
-    "\n"
-    "- Battle map: move to a hex, click to select; attack / spell targets the same way.\n"
-    "- Strategy map: the quill follows the mouse, click a castle.\n"
-    "- Both maps: push against an edge to scroll; it keeps scrolling at the game's Cursor Speed until you move back.\n"
-    "- Menus, Organize grids, lists (attacks, magic, skills, SUMMON...): point, click; push past the end or use the wheel to scroll.\n"
-    "- Troop lists: Ctrl / Shift / middle click marks a troop.\n"
-    "- Yes / No: move left / right, click. Unit status: point at an attack / spell / skill to read it.\n"
-    "- Events: click for the next line, hold the left button to fast-forward (also during the enemy's battle turn).\n"
-    "- UNITS: push sideways for the other columns; above the first knight is the header row: pick a column, click to sort.\n"
-    "- DOMAIN: the box follows the mouse, click to jump. SAVE / LOAD: point at a file, click.\n"
-    "- EQUIP / ITEM: point at an item, click. NAME: point at a letter or command, click.\n"
-    "- Title: click for PUSH START, then point and click. SELECT RULER: push sideways or use the wheel.";
+static const char *MOUSE_BUTTONS[][2] = {
+    { "Left", "Circle (confirm)" }, { "Right", "Cross (back)" }, { "Middle", "Triangle" },
+    { "Wheel", "Up / Down" }, { "Side button", "Start" },
+};
+static const char *MOUSE_SCREENS[][2] = {
+    { "Battle map", "Move to a hex, click to select; attack / spell targets the same way." },
+    { "Strategy map", "The quill follows the mouse; click a castle." },
+    { "Both maps", "Push against an edge to scroll; it keeps scrolling at the game's Cursor Speed until you move back. Right click with the free cursor = Start." },
+    { "Menus, lists", "Organize grids, attacks, magic, skills, SUMMON...: point, click. Push past the end or use the wheel to scroll." },
+    { "Troop lists", "Ctrl / Shift / middle click marks a troop." },
+    { "Yes / No", "Move left / right, click." },
+    { "Unit status", "Point at an attack / spell / skill to read it." },
+    { "Events", "Click for the next line; hold the left button to fast-forward (also during the enemy's battle turn)." },
+    { "UNITS", "Push sideways for the other columns. Above the first knight is the header row: pick a column, click to sort." },
+    { "DOMAIN", "The box follows the mouse; click to jump." },
+    { "SAVE / LOAD", "Point at a file, click." },
+    { "EQUIP / ITEM", "Point at an item, click." },
+    { "NAME", "Point at a letter or command, click." },
+    { "Title", "Click for PUSH START, then point and click." },
+    { "SELECT RULER", "Push sideways or use the wheel." },
+};
+static void help_rows(const char *id, const char *c1, const char *c2, const char *(*rows)[2], int n, float w1) {
+    if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) return;
+    ImGui::TableSetupColumn(c1, ImGuiTableColumnFlags_WidthFixed, w1);
+    ImGui::TableSetupColumn(c2, ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableHeadersRow();
+    for (int i = 0; i < n; i++) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); ImGui::TextColored(ImVec4(0.85f, 0.88f, 1, 1), "%s", rows[i][0]);
+        ImGui::TableNextColumn(); ImGui::TextWrapped("%s", rows[i][1]);
+    }
+    ImGui::EndTable();
+}
 
 static void hint(const char *t) {   /* wrapped, dimmed help text */
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", t);
+    ImGui::PopStyleColor();
+}
+
+/* "?" after the item before it: hovering names it, a click opens a popup with a title and body() */
+template <class F> static void help(const char *id, const char *title, F body, float width = 480) {
+    ImGui::SameLine();
+    ImGui::PushID(id);
+    if (ImGui::SmallButton("?")) ImGui::OpenPopup("help");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("About: %s", title);
+    ImGui::SetNextWindowSize(ImVec2(width, 0));
+    ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
+    bg.w = 1;                                       /* opaque: nothing of the window under it shows through */
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, bg);
+    bool open = ImGui::BeginPopup("help");
+    ImGui::PopStyleColor();
+    if (open) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
+        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.35f, 1), "%s", title);
+        ImGui::Separator();
+        ImGui::Spacing();
+        body();
+        ImGui::PopStyleVar();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+}
+static void help_text(const char *t) { ImGui::TextWrapped("%s", t); }
+static void help_point(const char *label, const char *t) {   /* a bullet, the label brighter, its text under it */
+    ImGui::Bullet();
+    ImGui::TextColored(ImVec4(0.85f, 0.88f, 1, 1), "%s", label);
+    ImGui::Indent(ImGui::GetTreeNodeToLabelSpacing());   /* the text under the label, lined up */
+    ImGui::TextWrapped("%s", t);
+    ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
+}
+static void help_note(const char *t) {
+    ImGui::Spacing();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%s", t);
     ImGui::PopStyleColor();
@@ -265,14 +320,14 @@ static void tab_controls(void) {
     };
     bool m = g_settings.mouse != 0;
     if (ImGui::Checkbox("Mouse control", &m)) g_settings.mouse = m;
-    ImGui::SameLine();
-    if (ImGui::SmallButton("?")) ImGui::OpenPopup("mouse_help");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How the mouse works");
-    ImGui::SetNextWindowSize(ImVec2(560, 0));
-    if (ImGui::BeginPopup("mouse_help")) {
-        ImGui::TextWrapped("%s", MOUSE_HELP);
-        ImGui::EndPopup();
-    }
+    help("mouse", "Mouse control", [] {
+        help_text("The mouse drives the game's own cursor (one pointer). It is released while this window "
+                  "is open or the game is in the background.");
+        ImGui::Spacing();
+        help_rows("buttons", "Mouse", "PS1 button", MOUSE_BUTTONS, IM_ARRAYSIZE(MOUSE_BUTTONS), 130);
+        ImGui::Spacing(); ImGui::Spacing();
+        help_rows("screens", "Where", "How", MOUSE_SCREENS, IM_ARRAYSIZE(MOUSE_SCREENS), 130);
+    }, 600);
     ImGui::BeginDisabled(!m);
     bool cap = g_settings.mouse_capture != 0;
     if (ImGui::Checkbox("Game pointer (captures the mouse)", &cap)) g_settings.mouse_capture = cap;
@@ -290,39 +345,6 @@ static void tab_controls(void) {
         }
         ImGui::EndTable();
     }
-}
-
-/* "?" after the item before it: hovering names it, a click opens a popup with a title and body() */
-template <class F> static void help(const char *id, const char *title, F body, float width = 480) {
-    ImGui::SameLine();
-    ImGui::PushID(id);
-    if (ImGui::SmallButton("?")) ImGui::OpenPopup("help");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("About: %s", title);
-    ImGui::SetNextWindowSize(ImVec2(width, 0));
-    if (ImGui::BeginPopup("help")) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
-        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.35f, 1), "%s", title);
-        ImGui::Separator();
-        ImGui::Spacing();
-        body();
-        ImGui::PopStyleVar();
-        ImGui::EndPopup();
-    }
-    ImGui::PopID();
-}
-static void help_text(const char *t) { ImGui::TextWrapped("%s", t); }
-static void help_point(const char *label, const char *t) {   /* a bullet, the label brighter, its text under it */
-    ImGui::Bullet();
-    ImGui::TextColored(ImVec4(0.85f, 0.88f, 1, 1), "%s", label);
-    ImGui::Indent(ImGui::GetTreeNodeToLabelSpacing());   /* the text under the label, lined up */
-    ImGui::TextWrapped("%s", t);
-    ImGui::Unindent(ImGui::GetTreeNodeToLabelSpacing());
-}
-static void help_note(const char *t) {
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", t);
-    ImGui::PopStyleColor();
 }
 
 static void tab_system(void) {

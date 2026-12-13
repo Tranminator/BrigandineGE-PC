@@ -42,7 +42,7 @@
  * System > "Rulers: base class equipment" (ruler_gear, on by default; BRIG_RULER_GEAR) gives each the
  * equipment of a base class plus one item type (RULER_BASE), for the player's EQUIP and the computer's
  * alike: Prince = Paladin + great swords, Lord = Samurai + axes, Queen = Saint + whips, Runeweaver =
- * Rune Caster + maces, Mad Monarch = Black Knight + axes, Emperor = Black Knight + bows.
+ * Rune Caster + maces, Mad Monarch = Black Knight + axes, Emperor = Black Knight + great swords.
  * Debug: BRIG_ITEMS_TRACE=1 logs the moves (2: every battle unit); BRIG_GOLDEN_KNIGHT=<name> gives the
  * armor to that knight whenever it is nowhere (tests). */
 #include "rt.h"
@@ -102,7 +102,7 @@ static const struct { u8 base, extra; } RULER_BASE[6] = {
     { 35, 11 },   /* 38 Queen (Lyonesse): Saint + whips */
     { 10, 10 },   /* 39 Runeweaver (Cai): Rune Caster + maces */
     { 7, 5 },     /* 40 Mad Monarch (Dryst): Black Knight + axes */
-    { 7, 7 },     /* 41 Emperor (Zemeckis): Black Knight + bows */
+    { 7, 3 },     /* 41 Emperor (Zemeckis): Black Knight + great swords */
 };
 
 static int trace(void) {

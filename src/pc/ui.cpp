@@ -315,7 +315,7 @@ static void tab_system(void) {
     hint("Each ruler uses a base class's equipment plus one weapon kind, besides accessories: "
          "Lance (Prince) Paladin + great swords, Vaynard (Lord) Samurai + axes, Lyonesse (Queen) "
          "Saint + whips, Cai (Runeweaver) Rune Caster + maces, Dryst (Mad Monarch) Black Knight + axes, "
-         "Zemeckis (Emperor) Black Knight + bows. Computer rulers too. Untick for the game's own rule "
+         "Zemeckis (Emperor) Black Knight + great swords. Computer rulers too. Untick for the game's own rule "
          "(what they already wear stays on).");
 }
 

@@ -311,12 +311,13 @@ static void tab_system(void) {
          "Off by default. Unticked, it is out of the game (off every knight, out of every stock).");
     ImGui::Spacing();
     bool rg = g_settings.ruler_gear != 0;
-    if (ImGui::Checkbox("Rulers: base class equipment", &rg)) g_settings.ruler_gear = rg;
-    hint("Each ruler uses a base class's equipment plus one weapon kind, besides accessories: "
-         "Lance (Prince) Paladin + great swords, Vaynard (Lord) Samurai + axes, Lyonesse (Queen) "
-         "Saint + whips, Cai (Runeweaver) Rune Caster + maces, Dryst (Mad Monarch) Black Knight + axes, "
-         "Zemeckis (Emperor) Black Knight + great swords. Computer rulers too. Untick for the game's own rule "
-         "(what they already wear stays on).");
+    if (ImGui::Checkbox("Special classes: base class equipment", &rg)) g_settings.ruler_gear = rg;
+    hint("The classes only one knight has use a base class's equipment, besides accessories (the class "
+         "itself is unchanged): Lance (Prince, King) Paladin + great swords, Vaynard (Lord) Samurai + axes, "
+         "Lyonesse (Queen) Saint + whips, Cai (Runeweaver) Rune Caster + maces, Dryst (Mad Monarch, Mad "
+         "Tyrant) Black Knight + axes, Zemeckis (Emperor) Black Knight + great swords, Cador (Death Knight) "
+         "Black Knight with axes instead of swords, Iria (Killer Doll) Valkyrie, Dinadan (Blade Master) "
+         "Paladin. Computer knights too. Untick for the game's own rule (what they already wear stays on).");
 }
 
 /* ---------------------------------------------------------------- Save tab */

@@ -21,7 +21,7 @@ typedef struct {
     int hd_font;                  /* HD text font family: 0 PT Sans Narrow, 1 Noto Sans, 2 Inter */
     int no_time_limit;            /* 1 = the campaign has no deadline, as in Squirrel mode (timelimit.c) */
     int golden_brigandine;        /* 1 = the armor Brigandine is in the game (items.c); off by default */
-    int ruler_gear;               /* 1 = each ruler class uses its base class's equipment + one type (items.c) */
+    int ruler_gear;               /* 1 = the special classes (rulers, Cador, Iria, Dinadan) use a base class's equipment (items.c) */
 } Settings;
 extern Settings g_settings;
 

@@ -114,7 +114,7 @@ count is kept apart from the game's 148, also in memory card saves). F2 > System
 by default) ticks it in; unticked, it is taken out of the game.
 F2 > System > **Rulers: base class equipment** (on by default): rulers, who may only wear accessories in
 the game, use the equipment of a base class plus one weapon kind: Prince (Lance) = Paladin + great swords,
-Lord (Vaynard) = Samurai + swords, Queen (Lyonesse) = Saint + whips, Runeweaver (Cai) = Rune Caster +
+Lord (Vaynard) = Samurai + axes, Queen (Lyonesse) = Saint + whips, Runeweaver (Cai) = Rune Caster +
 maces, Mad Monarch (Dryst) = Black Knight + axes, Emperor (Zemeckis) = Black Knight + bows (the game has
 no Wizard or Avenger class); computer rulers too. Unticked, what they already wear stays on. The original game would not
 know the new item in a card save.

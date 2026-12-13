@@ -41,7 +41,7 @@
  * ruler classes (36 Prince .. 41 Emperor) have 0x200002, accessories only (types 1 and 0x15). F2 >
  * System > "Rulers: base class equipment" (ruler_gear, on by default; BRIG_RULER_GEAR) gives each the
  * equipment of a base class plus one item type (RULER_BASE), for the player's EQUIP and the computer's
- * alike: Prince = Paladin + great swords, Lord = Samurai + swords, Queen = Saint + whips, Runeweaver =
+ * alike: Prince = Paladin + great swords, Lord = Samurai + axes, Queen = Saint + whips, Runeweaver =
  * Rune Caster + maces, Mad Monarch = Black Knight + axes, Emperor = Black Knight + bows.
  * Debug: BRIG_ITEMS_TRACE=1 logs the moves (2: every battle unit); BRIG_GOLDEN_KNIGHT=<name> gives the
  * armor to that knight whenever it is nowhere (tests). */
@@ -98,7 +98,7 @@
  * the game has no Wizard / Avenger: Rune Caster and Black Knight stand for them */
 static const struct { u8 base, extra; } RULER_BASE[6] = {
     { 6, 3 },     /* 36 Prince (Lance): Paladin + great swords */
-    { 3, 2 },     /* 37 Lord (Vaynard): Samurai + swords */
+    { 3, 5 },     /* 37 Lord (Vaynard): Samurai + axes */
     { 35, 11 },   /* 38 Queen (Lyonesse): Saint + whips */
     { 10, 10 },   /* 39 Runeweaver (Cai): Rune Caster + maces */
     { 7, 5 },     /* 40 Mad Monarch (Dryst): Black Knight + axes */
@@ -206,10 +206,11 @@ static void put_on(u32 k) {
 static void ruler_gear(void) {
     if (rd32(CLASS_MASKS) != 0x003A800Au || rd32(CLASS_MASKS + 35 * 4) != 0x003D0202u) return;
     for (int i = 0; i < 6; i++) {
-        u32 gear = rd32(CLASS_MASKS + RULER_BASE[i].base * 4u) | RULER_MASK | 1u << RULER_BASE[i].extra;
+        u32 base = rd32(CLASS_MASKS + RULER_BASE[i].base * 4u) | RULER_MASK, gear = base | 1u << RULER_BASE[i].extra;
         u32 want = g_settings.ruler_gear ? gear : RULER_MASK;
-        u32 a = CLASS_MASKS + (RULER_CLASS + i) * 4, v = rd32(a);
-        if (v != want && (v == RULER_MASK || v == OLD_GEAR || v == gear)) {
+        u32 a = CLASS_MASKS + (RULER_CLASS + i) * 4, v = rd32(a), more = v & ~base;
+        /* ours: the game's, an earlier build's, or this base + one type (a save state from a build whose extra type differed) */
+        if (v != want && (v == RULER_MASK || v == OLD_GEAR || ((v & base) == base && !(more & (more - 1))))) {
             wr32(a, want);
             if (trace()) rt_log("[items] ruler class %d gear %06X", RULER_CLASS + i, want);
         }

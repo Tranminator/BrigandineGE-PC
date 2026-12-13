@@ -313,7 +313,7 @@ static void tab_system(void) {
     bool rg = g_settings.ruler_gear != 0;
     if (ImGui::Checkbox("Rulers: base class equipment", &rg)) g_settings.ruler_gear = rg;
     hint("Each ruler uses a base class's equipment plus one weapon kind, besides accessories: "
-         "Lance (Prince) Paladin + great swords, Vaynard (Lord) Samurai + swords, Lyonesse (Queen) "
+         "Lance (Prince) Paladin + great swords, Vaynard (Lord) Samurai + axes, Lyonesse (Queen) "
          "Saint + whips, Cai (Runeweaver) Rune Caster + maces, Dryst (Mad Monarch) Black Knight + axes, "
          "Zemeckis (Emperor) Black Knight + bows. Computer rulers too. Untick for the game's own rule "
          "(what they already wear stays on).");

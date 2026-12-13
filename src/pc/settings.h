@@ -20,7 +20,7 @@ typedef struct {
     int hd_text;                  /* 1 = text redrawn with a vector font (hardware renderer, hdtext.c) */
     int hd_font;                  /* HD text font family: 0 PT Sans Narrow, 1 Noto Sans, 2 Inter */
     int no_time_limit;            /* 1 = the campaign has no deadline, as in Squirrel mode (timelimit.c) */
-    int golden_brigandine;        /* 1 = the armor Brigandine is in the game, first on Dryst (items.c) */
+    int golden_brigandine;        /* 1 = the armor Brigandine is in the game (items.c) */
     int ruler_gear;               /* 1 = rulers may also wear heavy armor and use swords (items.c) */
 } Settings;
 extern Settings g_settings;

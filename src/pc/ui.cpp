@@ -307,8 +307,8 @@ static void tab_system(void) {
     bool golden = g_settings.golden_brigandine != 0;
     if (ImGui::Checkbox("Brigandine armor", &golden)) g_settings.golden_brigandine = golden;
     hint("The armor Brigandine (gold star): heavy armor, DEF +15, HP +15, immune to abnormal status, "
-         "flies. Dryst, Iscalio's ruler, wears it first; it can be taken off in EQUIP and worn by any "
-         "knight who may wear heavy armor. Untick to take it out of the game, for its own balance.");
+         "flies. It can be taken off in EQUIP and worn by any knight who may wear heavy armor. "
+         "Untick to take it out of the game, for its own balance.");
     ImGui::Spacing();
     bool rg = g_settings.ruler_gear != 0;
     if (ImGui::Checkbox("Rulers: heavy armor and swords", &rg)) g_settings.ruler_gear = rg;

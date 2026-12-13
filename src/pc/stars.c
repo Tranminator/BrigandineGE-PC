@@ -383,6 +383,7 @@ void f_main_##A(Ctx *c); \
 int hook_f_main_##A(Ctx *c) { \
     static int inside; \
     if (inside) return 0; \
+    items_desc(c); \
     text_trace(c, #A); \
     u32 a0 = c->r[4]; \
     if (stars_on()) name_draw(c); \

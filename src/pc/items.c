@@ -1,6 +1,5 @@
 /* New items: the game's item table moved to free RAM with room after its 148 items, and the first new
- * one, Brigandine (a gold star before its name: STAR_CHAR below), a heavy armor Dryst, Iscalio's ruler,
- * wears at first.
+ * one, Brigandine (a gold star before its name: STAR_CHAR below), a heavy armor nobody wears at first.
  *
  * The game: the item table is main EXE data at 0x80081BCC, 148 items x 20 bytes:
  *   +0 name (pointer), +4 type (0 = used from the ITEM menu, 1..27 = equipment: 2 sword, 0x0F heavy
@@ -19,12 +18,14 @@
  * game's card save holds 148 counts: the 6 counts of id 148 are kept in the save file after it
  * (items_card_*, called from stars.c, which does the same for the monsters' stars).
  *
- * Knights (static table 0x800973B0, 114 x 40 bytes, Dryst the 6th): +0 name, +4 class, +28 the weapon
- * slot, +29 the armor / accessory slot (0xFF = empty). Brigandine is put on Dryst when it is nowhere: no
- * knight wears it (nor the EQUIP copy, 0x800ADC48 +36 / +37) and no ruler has it in stock: a new game,
- * a save made before it existed. EQUIP (ov1 800C8530) takes it off and puts it on like any item; who
- * may wear it is the class mask of heavy armor. A computer-run Iscalio keeps it on Dryst (its AI never
- * picks ids past 147 from the stock).
+ * Knights (static table 0x800973B0, 114 x 40 bytes): +0 name, +4 class, +28 the weapon
+ * slot, +29 the armor / accessory slot (0xFF = empty). Brigandine is on no one at first (how it comes
+ * into the game is the user's own story, to be added). EQUIP (ov1 800C8530) takes it off and puts it on
+ * like any item; who may wear it is the class mask of heavy armor. The computer's AI never picks ids
+ * past 147 from the stock.
+ * Its description line (EQUIP, ov1 800C9DE4: the item's stats, then the text of its effect code +5 from
+ * the table 0x800DA714, drawn by main 800205B4) has one effect text an item; Brigandine's is its own,
+ * DESC ("Status immune, Flying"): items_desc() swaps the string when that draw is for its record.
  * Like Pureblood Pin (id 23, effect 0x10) it makes its wearer immune to abnormal status: every status
  * goes on through main 800365E0, which first asks main 800365AC(battle unit, id) whether the unit holds
  * item 23 (+70 / +71 its two items); that function is replaced here so Brigandine counts as the Pin.
@@ -40,8 +41,8 @@
  * ruler classes (36 Prince .. 41 Emperor) have 0x200002, accessories only (types 1 and 0x15). F2 >
  * System > "Rulers: heavy armor and swords" (ruler_gear, on by default; BRIG_RULER_GEAR) adds heavy
  * armor (0x0F) and swords (2), for the player's EQUIP and the computer's alike.
- * Debug: BRIG_ITEMS_TRACE=1 logs the moves (2: every battle unit); BRIG_GOLDEN_KNIGHT=<name> puts the
- * armor on another knight instead of Dryst. */
+ * Debug: BRIG_ITEMS_TRACE=1 logs the moves (2: every battle unit); BRIG_GOLDEN_KNIGHT=<name> gives the
+ * armor to that knight whenever it is nowhere (tests). */
 #include "rt.h"
 #include "cheats.h"
 #include "settings.h"
@@ -56,6 +57,8 @@
 #define ITEM_SIZE    20
 #define TABLE        0x8000A000u                    /* 256 items: up to 0x8000B400 */
 #define NAMES        0x8000B400u                    /* the new items' names */
+#define DESC         0x8000B420u                    /* Brigandine's effect text */
+#define GOLDEN_DESC  "Status immune, Flying"
 #define TABLE_LUI    0x80080000u                    /* the game's lui; its addiu 0x1BCC becomes TABLE - this */
 
 #define GOLDEN_ID       148
@@ -76,7 +79,6 @@
 
 #define KNIGHTS      0x800973B0u                    /* the knight table: 114 x 40 bytes */
 #define KNIGHT_COUNT 114
-#define DRYST        0x80097478u                    /* Dryst's knight record */
 #define KNIGHT_SIZE  40
 #define WEAPON       28                             /* item slots in a knight record */
 #define ARMOR        29
@@ -85,7 +87,6 @@
 #define RULERS       0x800ADD38u
 #define RULER_SIZE   158
 #define ISCALIO      4
-#define PLAYER       0x800A5FECu                    /* the player's kingdom (s32) */
 #define STOCK        0x8000B480u                    /* the 6 rulers' counts of id 148 (after the names) */
 #define CLASS_MASKS  0x800DA768u                    /* ov1 data: item types each class may use */
 #define RULER_CLASS  36                             /* 36 Prince .. 41 Emperor */
@@ -103,13 +104,14 @@ static void wr_str(u32 a, const char *s) { do wr8(a++, (u8)*s); while (*s++); }
 /* the copy is made (again) whenever it is missing or out of date: at boot, after anything that clears low
  * RAM, and after a save state made by a build whose new items differed (KEEP_VER is bumped then) */
 #define TABLE_VER    0x8000B3FCu                    /* last word before the names: the copy's version */
-#define KEEP_VER     0x49544D05u                    /* "ITM" + 5: Brigandine, star in its name, no Resist (bump on table changes) */
+#define KEEP_VER     0x49544D06u                    /* "ITM" + 6: its own effect text; Brigandine, star in its name, no Resist (bump on table changes) */
 static void table_ready(void) {
     if (rd32(TABLE_VER) == KEEP_VER && rd32(TABLE) == rd32(GAME_TABLE)) return;
     for (u32 i = 0; i < GAME_COUNT * ITEM_SIZE; i += 4) wr32(TABLE + i, rd32(GAME_TABLE + i));
     for (u32 i = GAME_COUNT * ITEM_SIZE; i < 256 * ITEM_SIZE; i += 4) wr32(TABLE + i, 0);
     wr8(NAMES, STAR_CHAR);                          /* "\x80Brigandine": the star, then the name */
     wr_str(NAMES + 1, GOLDEN_NAME);
+    wr_str(DESC, GOLDEN_DESC);
     u32 e = TABLE + GOLDEN_ID * ITEM_SIZE;
     wr32(e, NAMES);
     wr8(e + 4, 0x0F);                               /* heavy armor */
@@ -142,16 +144,15 @@ static int name_is(u32 rec, const char *name) {
     }
 }
 
-/* the wearer's record: Dryst, or (tests) BRIG_GOLDEN_KNIGHT=<name> for a knight of the same table */
+/* tests: BRIG_GOLDEN_KNIGHT=<name>, a knight who gets the armor when it is nowhere (0: none) */
 static u32 wearer(void) {
     static const char *name;
     static u32 rec;
-    if (!name) { name = getenv("BRIG_GOLDEN_KNIGHT"); if (!name || !*name) name = "Dryst"; }
+    if (!name) { name = getenv("BRIG_GOLDEN_KNIGHT"); if (!name) name = ""; }
+    if (!*name) return 0;
     if (rec && name_is(rec, name)) return rec;
-    for (int k = 0; k < 160; k++) {
-        u32 a = DRYST + (u32)((k & 1 ? -1 : 1) * (k + 1) / 2 * KNIGHT_SIZE);
-        if (name_is(a, name)) return rec = a;
-    }
+    for (int k = 0; k < KNIGHT_COUNT; k++)
+        if (name_is(KNIGHTS + (u32)k * KNIGHT_SIZE, name)) return rec = KNIGHTS + (u32)k * KNIGHT_SIZE;
     return 0;
 }
 
@@ -211,14 +212,8 @@ void items_vblank(void) {
     }
     if (!on) { nowhere = 0; return; }
     if (rd8(EQUIP_UNIT + 36) == GOLDEN_ID || rd8(EQUIP_UNIT + 37) == GOLDEN_ID) worn++;
-    u32 k = wearer();
-    if (!k) return;
-    if (rd8(STOCK + ISCALIO) && (s32)rd32(PLAYER) != ISCALIO && rd8(k + ARMOR) != GOLDEN_ID) {
-        wr8(STOCK + ISCALIO, rd8(STOCK + ISCALIO) - 1);  /* a computer-run Iscalio: back on Dryst */
-        put_on(k);
-        return;
-    }
-    if (worn || stocked) { nowhere = 0; return; }
+    u32 k = wearer();                               /* (tests only) */
+    if (!k || worn || stocked) { nowhere = 0; return; }
     if (++nowhere < 3) return;
     nowhere = 0;
     put_on(k);
@@ -282,6 +277,14 @@ int hook_f_main_8002C78C(Ctx *c) {                  /* the STATUS / EQUIP copy: 
         wr16(EQUIP_UNIT + 34, rd16(EQUIP_UNIT + 34) | 0x40);
     }
     return 1;
+}
+
+/* stars.c, before a string draw of main 800205B4: Brigandine's effect text (ov1 800C9DE4 draws an
+ * item's, s4 = its record) */
+void items_desc(Ctx *c) {
+    if (c->r[31] == 0x800C9E00u && c->r[20] == TABLE + GOLDEN_ID * ITEM_SIZE && g_settings.golden_brigandine &&
+        rd32(TABLE + GOLDEN_ID * ITEM_SIZE) == NAMES)
+        c->r[4] = DESC;
 }
 
 /* stars.c: a string led by the star character (Brigandine's name, wherever the game has it): its

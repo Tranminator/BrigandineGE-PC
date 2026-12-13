@@ -90,7 +90,7 @@ void settings_save(void) {
                "# hd_text 0/1 = the game's text drawn with a vector font at the render scale (2x and up)\nhd_text=%d\n"
                "# hd_font = its font: 0 PT Sans Narrow / 1 Noto Sans / 2 Inter\nhd_font=%d\n"
                "# no_time_limit 0/1 = the campaign has no deadline, as in Squirrel mode\nno_time_limit=%d\n"
-               "# golden_brigandine 0/1 = the armor Brigandine (DEF +15, HP +15, immune to abnormal status, flies), first worn by Dryst\ngolden_brigandine=%d\n"
+               "# golden_brigandine 0/1 = the armor Brigandine (DEF +15, HP +15, immune to abnormal status, flies), in the game\ngolden_brigandine=%d\n"
                "# ruler_gear 0/1 = rulers may also wear heavy armor and use swords\nruler_gear=%d\n",
             g_settings.bgm, g_settings.sfx, g_settings.movie, g_settings.vsync, g_settings.frameskip, g_settings.show_perf, g_settings.render_scale, g_settings.screen_fit, g_settings.fullscreen, g_settings.window_scale, g_settings.widescreen,
             g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear);

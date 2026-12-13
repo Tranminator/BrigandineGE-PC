@@ -159,6 +159,23 @@ static u32 wearer(void) {
 /* rt.h rd8_o8 / wr8_o8: a ruler's count of id 148 */
 u8 *items_stock148(u32 ruler) { return (u8 *)ram_ptr(STOCK + ruler); }
 
+/* F2 > Cheats > Exclusive: the new items (not the game's 148), each with its own stock count.
+ * Only Brigandine for now, while it is on and the table copy is in place. */
+int items_exclusive_count(void) {
+    return g_settings.golden_brigandine && rd32(TABLE + GOLDEN_ID * ITEM_SIZE) == NAMES ? 1 : 0;
+}
+const char *items_exclusive_name(int i) { return i == 0 ? GOLDEN_NAME : ""; }
+int items_exclusive_have(int ruler, int i) {
+    return i == 0 && ruler >= 0 && ruler < 6 ? *items_stock148((u32)ruler) : 0;
+}
+int items_exclusive_give(int ruler, int i, int n, int max) {
+    if (i != 0 || ruler < 0 || ruler >= 6 || n <= 0 || !items_exclusive_count()) return 0;
+    u8 *c = items_stock148((u32)ruler);
+    int now = *c + n > max ? max : *c + n, got = now - *c;
+    if (got > 0) { *c = (u8)now; rt_log("[items] cheat: %d %s to ruler %d (stock %d)", got, GOLDEN_NAME, ruler, now); }
+    return got > 0 ? got : 0;
+}
+
 static const char *knight_name(u32 k) { return (const char *)ram_ptr(rd32(k)); }
 
 /* on knight k (its armor / accessory slot; what was there goes to Iscalio's stock) */

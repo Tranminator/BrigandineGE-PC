@@ -98,7 +98,8 @@ from the picture's own edges, mirrored, blurred and darkened. The title screen a
 (the one picked at SELECT RULER; another can be chosen). Max mana fills its mana (9999, to summon). The ITEM
 menu items (Tonics...) and the EQUIP menu equipment are listed with how many the kingdom has; set an amount
 per row, or for all rows with the slider (the equipment list has a name filter), and Apply adds them to the
-kingdom's stock (at most 99 of an item). Each button changes the game once: unlike an emulator cheat, an
+kingdom's stock (at most 99 of an item). The port's own new items (Brigandine, while F2 > System > Brigandine
+armor is ticked) are in a separate Exclusive list under them, apart from the game's items. Each button changes the game once: unlike an emulator cheat, an
 item used up is not given back until Apply is pressed again.
 **No time limit** (F2 > System, on by default): the campaign has no deadline, as in the game's own Squirrel
 mode (the year stops at 220 and the months go on). The game's turns left are kept, also in memory card saves,

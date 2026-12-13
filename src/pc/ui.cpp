@@ -482,6 +482,8 @@ static void perf_overlay(void) {
 /* Cheats: items for the player's kingdom (amounts, a slider for all rows, Apply gives them once) and its
  * mana. Every write happens once, on a button; nothing is held (cheats.c) */
 static int s_cheat_add[CHEAT_ITEMS];
+#define EXCL_MAX 8                                  /* rows of the Exclusive list (the port's new items) */
+static int s_excl_add[EXCL_MAX];
 static int s_cheat_kingdom = -1;                    /* -1: the player's kingdom (SELECT RULER) */
 
 static void cheat_rows(const char *id, bool equip, int k, float h) {
@@ -531,6 +533,30 @@ static void cheat_rows(const char *id, bool equip, int k, float h) {
     ImGui::PopID();
 }
 
+/* the port's new items (items.c): not the game's, so listed on their own; same Have / Add columns */
+static void exclusive_rows(int k, int n, float h) {
+    ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY;
+    if (!ImGui::BeginTable("exclusive", 3, tf, ImVec2(0, h))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Have", ImGuiTableColumnFlags_WidthFixed, 50);
+    ImGui::TableSetupColumn("Add", ImGuiTableColumnFlags_WidthFixed, 110);
+    ImGui::TableHeadersRow();
+    for (int i = 0; i < n; i++) {
+        ImGui::PushID(i);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(items_exclusive_name(i));
+        ImGui::TableNextColumn(); ImGui::Text("%d", items_exclusive_have(k, i));
+        ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputInt("##n", &s_excl_add[i], 1, 10)) {
+            if (s_excl_add[i] < 0) s_excl_add[i] = 0;
+            if (s_excl_add[i] > CHEAT_ITEM_MAX) s_excl_add[i] = CHEAT_ITEM_MAX;
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+}
+
 static void tab_cheats(void) {
     hint("For testing. Each button changes the game once, when pressed: an item used up is not given back. "
          "Press Apply again for more.");
@@ -563,19 +589,33 @@ static void tab_cheats(void) {
     ImGui::SeparatorText("ITEM menu (stat items)");
     cheat_rows("item", false, k, 160);
     ImGui::SeparatorText("EQUIP menu (equipment)");
-    float rest = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2 - ImGui::GetStyle().ItemSpacing.y * 4;   /* (Apply row below) */
+    int excl = items_exclusive_count();
+    if (excl > EXCL_MAX) excl = EXCL_MAX;
+    const ImGuiStyle &st = ImGui::GetStyle();
+    float excl_h = excl ? (excl + 1) * (ImGui::GetFrameHeight() + st.CellPadding.y * 2) + 2 : 0;
+    float excl_block = excl ? excl_h + ImGui::GetTextLineHeightWithSpacing() + st.ItemSpacing.y * 2 : 0;   /* separator + table */
+    float rest = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2 - st.ItemSpacing.y * 4 - excl_block;   /* (Apply row below) */
     cheat_rows("equip", true, k, rest > 160 ? rest : 160);
+    if (excl) {
+        ImGui::SeparatorText("Exclusive (this port's new items)");
+        exclusive_rows(k, excl, excl_h);
+    }
 
     ImGui::Spacing();
     int n = 0;
     for (int i = 0; i < CHEAT_ITEMS; i++) n += s_cheat_add[i];
+    for (int i = 0; i < excl; i++) n += s_excl_add[i];
     ImGui::BeginDisabled(n == 0);
     if (ImGui::Button("Apply")) {
         int got = cheat_give_items(k, s_cheat_add);
+        for (int i = 0; i < excl; i++) got += items_exclusive_give(k, i, s_excl_add[i], CHEAT_ITEM_MAX);
         char m[96]; snprintf(m, sizeof m, "%s: %d items added", cheat_kingdom_name(k), got); ui_toast(m);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear amounts")) for (int i = 0; i < CHEAT_ITEMS; i++) s_cheat_add[i] = 0;
+    if (ImGui::Button("Clear amounts")) {
+        for (int i = 0; i < CHEAT_ITEMS; i++) s_cheat_add[i] = 0;
+        for (int i = 0; i < EXCL_MAX; i++) s_excl_add[i] = 0;
+    }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::TextDisabled("adds the amounts to %s's stock (at most %d of an item)", cheat_kingdom_name(k), CHEAT_ITEM_MAX);

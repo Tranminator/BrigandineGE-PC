@@ -21,6 +21,13 @@ int cheat_mana(int k);
 int cheat_give_items(int k, const int add[CHEAT_ITEMS]);
 void cheat_max_mana(int k);
 
+/* Exclusive: the port's new items (items.c), kept apart from the game's 148 and their stock bytes.
+ * count = how many are listed now (0 while they are off); give adds n to kingdom k (capped at max) */
+int items_exclusive_count(void);
+const char *items_exclusive_name(int i);
+int items_exclusive_have(int k, int i);
+int items_exclusive_give(int k, int i, int n, int max);
+
 #ifdef __cplusplus
 }
 #endif

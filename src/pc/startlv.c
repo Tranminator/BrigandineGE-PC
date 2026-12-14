@@ -13,6 +13,8 @@
  *   - HP / MP: each level above 1 taken back at the class's average roll, along the class line the game
  *     built the knight with (tier 1 class for levels 1-9, tier 2 for 10-19, tier 3 from 20): the rulers'
  *     own classes grow faster than the knights they were made from, so they are not used for this.
+ *     The game's class lines (ov1 800CBED8): Black Knight <- Berserker, Paladin <- Knight, Shogun <-
+ *     Samurai, each from Fighter or Barbarian. Dryst keeps Fighter, Knight, Black Knight (more HP).
  *   - STR + INT + AGI = 192 (Lance's level-1 total, the anchor), split in proportion to the knight's own
  *     STR / INT / AGI.
  *   - Rune Power (+16 u16: with the 2 items' +14 it bounds the total Cost of the monsters the knight
@@ -50,9 +52,9 @@ static const struct { u8 knight, cls, line[3]; } KNIGHT[] = {
     {  1,  38, {  33,  34,  35 } },  /* Lyonesse (Queen): Cleric, Lector, Saint */
     {  2,  37, {   0,   3,   4 } },  /* Vaynard (Lord): Fighter, Samurai, Shogun */
     {  3,  39, {   8,   9,  10 } },  /* Cai (Runeweaver): Pyromancer, Elementist, Rune Caster */
-    {  4,  41, {   0,   5,   7 } },  /* Zemeckis (Emperor): Fighter, Knight, Black Knight */
-    {  5,  40, {   0,   5,   7 } },  /* Dryst (Mad Monarch) */
-    {  6,  42, {   0,   5,   7 } },  /* Cador (Death Knight), Zemeckis's lieutenant */
+    {  4,  41, {   0,   2,   7 } },  /* Zemeckis (Emperor): Fighter, Berserker, Black Knight (the game's line) */
+    {  5,  40, {   0,   5,   7 } },  /* Dryst (Mad Monarch): Fighter, Knight, Black Knight (kept so: user's choice) */
+    {  6,  42, {   0,   2,   7 } },  /* Cador (Death Knight), Zemeckis's lieutenant: as Zemeckis */
     {  9, 105, {  23,  26,  27 } },  /* Iria (Killer Doll), Dryst's: Scout, Lancer, Valkyrie */
     { 10,   3, {   0,   3,   4 } },  /* Gereint (Samurai), Lance's */
     { 12,   1, {   1,   2,   2 } },  /* Kiloph (Barbarian), Lyonesse's */

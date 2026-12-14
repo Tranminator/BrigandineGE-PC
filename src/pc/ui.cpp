@@ -452,6 +452,33 @@ static void tab_system(void) {
         help_note("Used when a new game starts (after SELECT RULER): ticking it later does not change a game "
                   "in progress.");
     }, 520);
+    ImGui::Spacing();
+
+    bool sc = g_settings.special_class_change != 0;
+    if (ImGui::Checkbox("Special classes change class", &sc)) g_settings.special_class_change = sc;
+    help("classchg", "Special classes change class", [] {
+        help_text("Your rulers and the special-class lieutenants may take a base class in CLASS, train it "
+                  "like any knight, and come back to their own class at any time. Computer kingdoms keep "
+                  "the game's rule.");
+        ImGui::Spacing();
+        static const char *rows[][2] = {
+            { "Lance", "Prince, King once crowned" }, { "Lyonesse", "Queen" }, { "Vaynard", "Lord" },
+            { "Cai", "Runeweaver" }, { "Zemeckis", "Emperor" }, { "Dryst", "Mad Monarch, Mad Tyrant from level 30" },
+            { "Cador", "Death Knight" }, { "Iria", "Killer Doll" }, { "Dinadan", "Blade Master" },
+        };
+        help_rows("classchg_rows", "Knight", "Own class", rows, 9, 110);
+        ImGui::Spacing();
+        help_point("Taking a class", "The game's own rules: a base class by stats (Fighter STR 60, "
+                                     "Pyromancer INT 60...), the next tiers at level 10 and 20 with 5 and 10 "
+                                     "stars in that line.");
+        help_point("Stars and expert", "Each level-up in a base class gives a star to its line; 5 stars "
+                                       "make a base class expert (10 and 15 for the next tiers). Its spells and skills stay with the knight in "
+                                       "any class, the own class too.");
+        help_point("Meanwhile", "Level-ups grow the knight by the class worn (less than the own class). "
+                                "HP / MP bonus, look and equipment follow the class worn.");
+        help_point("Story", "Lance's crowning and Dryst at level 30 put on King and Mad Tyrant whatever the "
+                            "class worn, as in the game; the class trained can be taken again in CLASS.");
+    }, 560);
 }
 
 /* ---------------------------------------------------------------- Save tab */

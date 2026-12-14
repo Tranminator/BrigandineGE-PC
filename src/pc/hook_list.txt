@@ -113,3 +113,5 @@ imm:ov1:0x800CA7D4   # EQUIP / ITEM list of the stock: slti 148, 149 with the ar
 !0x800365AC      # unit holds item id?: replaced so Brigandine counts as Pureblood Pin (items.c)
 !0x8003C114      # battle unit from its items: Brigandine flies like Wind Riders (items.c)
 !0x8002C78C      # STATUS / EQUIP stats from items: the same (items.c)
+!ov1:0x800CBED8  # strategy: CLASS list of a knight (special classes change class, classchg.c)
+!ov1:0x800CBCBC  # strategy: put a class on a knight; a special class without moving a class line (classchg.c)

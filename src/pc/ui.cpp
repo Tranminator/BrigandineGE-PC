@@ -426,6 +426,29 @@ static void tab_system(void) {
                   "Computer knights follow the same rule. Unticked: the game's own rule (what they already "
                   "wear stays on).");
     }, 560);
+    ImGui::Spacing();
+
+    bool s1 = g_settings.start_level1 != 0;
+    if (ImGui::Checkbox("Rulers start at level 1", &s1)) g_settings.start_level1 = s1;
+    help("startlv", "Rulers start at level 1", [] {
+        help_text("In a new game, the ruler you pick and the ruler's lieutenant start at level 1, EXP 0, "
+                  "with stats fit for level 1. Computer kingdoms keep the game's own levels and stats.");
+        ImGui::Spacing();
+        static const char *rows[][2] = {
+            { "Lance", "Gereint" }, { "Vaynard", "Guinglain" }, { "Lyonesse", "Kiloph" },
+            { "Cai", "Dinadan" }, { "Dryst", "Iria" }, { "Zemeckis", "Cador" },
+        };
+        help_rows("startlv_rows", "Ruler", "Lieutenant", rows, 6, 120);
+        ImGui::Spacing();
+        help_point("HP and MP", "Each level above 1 is taken back at its average gain, along the classes the "
+                                "knight would have grown through (a base class up to level 9, the next tier "
+                                "to 19, the last tier from 20).");
+        help_point("STR, INT, AGI", "Together 192, as Lance's at level 1, shared in the knight's own "
+                                    "proportions.");
+        help_point("Level-ups", "The game's own, in the knight's own class.");
+        help_note("Used when a new game starts (after SELECT RULER): ticking it later does not change a game "
+                  "in progress.");
+    }, 520);
 }
 
 /* ---------------------------------------------------------------- Save tab */

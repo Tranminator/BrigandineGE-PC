@@ -22,6 +22,7 @@ typedef struct {
     int no_time_limit;            /* 1 = the campaign has no deadline, as in Squirrel mode (timelimit.c) */
     int golden_brigandine;        /* 1 = the armor Brigandine is in the game (items.c); off by default */
     int ruler_gear;               /* 1 = the special classes (rulers, Cador, Iria, Dinadan) use a base class's equipment (items.c) */
+    int start_level1;             /* 1 = a new game's player ruler and lieutenant start at level 1 (startlv.c); off by default */
 } Settings;
 extern Settings g_settings;
 

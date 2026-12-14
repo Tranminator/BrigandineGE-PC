@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_settings = { 30, 100, 50, 1, 0, 0, 0, 1, 1, 1, 50, 1, 1, 1, 0, 0, 3, 0, 1, 0, 1, 0, 1 };   /* BGM 30% matches the emulator balance (user-tested); movies 50% (user choice) */
+Settings g_settings = { 30, 100, 50, 1, 0, 0, 0, 1, 1, 1, 50, 1, 1, 1, 0, 0, 3, 0, 1, 0, 1, 0, 1, 0 };   /* BGM 30% matches the emulator balance (user-tested); movies 50% (user choice) */
 extern float g_bgm_gain, g_sfx_gain, g_movie_gain;   /* audio.c */
 
 static char g_path[1024];
@@ -56,6 +56,7 @@ void settings_load(void) {
             else if (sscanf(line, "no_time_limit=%d", &v) == 1) g_settings.no_time_limit = v != 0;
             else if (sscanf(line, "golden_brigandine=%d", &v) == 1) g_settings.golden_brigandine = v != 0;
             else if (sscanf(line, "ruler_gear=%d", &v) == 1) g_settings.ruler_gear = v != 0;
+            else if (sscanf(line, "start_level1=%d", &v) == 1) g_settings.start_level1 = v != 0;
         }
         fclose(f);
     }
@@ -72,6 +73,7 @@ void settings_load(void) {
     if ((e = getenv("BRIG_NO_TIME_LIMIT"))) g_settings.no_time_limit = atoi(e) != 0;
     if ((e = getenv("BRIG_GOLDEN"))) g_settings.golden_brigandine = atoi(e) != 0;
     if ((e = getenv("BRIG_RULER_GEAR"))) g_settings.ruler_gear = atoi(e) != 0;
+    if ((e = getenv("BRIG_START_LEVEL1"))) g_settings.start_level1 = atoi(e) != 0;
     if ((e = getenv("BRIG_HD_FONT_FAMILY"))) g_settings.hd_font = clamp_range(atoi(e), 0, 2);
     settings_apply();
 }
@@ -91,9 +93,10 @@ void settings_save(void) {
                "# hd_font = its font: 0 PT Sans Narrow / 1 Noto Sans / 2 Inter\nhd_font=%d\n"
                "# no_time_limit 0/1 = the campaign has no deadline, as in Squirrel mode\nno_time_limit=%d\n"
                "# golden_brigandine 0/1 = the armor Brigandine (DEF +15, HP +15, immune to abnormal status, flies), in the game\ngolden_brigandine=%d\n"
-               "# ruler_gear 0/1 = the special classes (rulers, Cador, Iria, Dinadan) use a base class's equipment\nruler_gear=%d\n",
+               "# ruler_gear 0/1 = the special classes (rulers, Cador, Iria, Dinadan) use a base class's equipment\nruler_gear=%d\n"
+               "# start_level1 0/1 = in a new game, the player's ruler and lieutenant start at level 1\nstart_level1=%d\n",
             g_settings.bgm, g_settings.sfx, g_settings.movie, g_settings.vsync, g_settings.frameskip, g_settings.show_perf, g_settings.render_scale, g_settings.screen_fit, g_settings.fullscreen, g_settings.window_scale, g_settings.widescreen,
-            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear);
+            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear, g_settings.start_level1);
     fclose(f);
 }
 

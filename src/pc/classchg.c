@@ -115,6 +115,28 @@ int hook_f_ov1_800CBED8(Ctx *c) {
     return 1;
 }
 
+void f_ov1_800CBDB0(Ctx *c);
+void f_main_8003115C(Ctx *c);
+
+#define UNIT        0x800ADC48u    /* ov1: the unit CLASS is open on; +4 0 = knight, +6 knight, +7 class */
+#define MENU_FLAGS  0x800A67BCu
+
+/* ov1 800CBDB0: a monster's class list. ov1 800CAED0, opening the CLASS window, takes the monster way
+ * for class 44 and up, and King, Mad Tyrant, Killer Doll and Blade Master (103-106) are past it: the
+ * game never opened the window on them. Everything else there tells knight from monster by UNIT +4, so
+ * a knight sent this way gets what 800CAED0 does for a knight. */
+int hook_f_ov1_800CBDB0(Ctx *c) {
+    if (c->r[31] != 0x800CAFA8u || rd8(UNIT + 4) != 0) return 0;
+    u32 ra = c->r[31];
+    u32 k = KNIGHTS + rd8(UNIT + 6) * KNIGHT_SIZE;
+    c->r[4] = k; c->r[31] = 0x800CAF40u; f_ov1_800CBED8(c);
+    c->r[4] = k; c->r[31] = 0x800CAF48u; f_main_8003115C(c);
+    wr32(MENU_FLAGS, rd32(MENU_FLAGS) & ~0x10u);
+    if (trace()) rt_log("[classchg] CLASS window on knight %u (class %u): knight way", rd8(UNIT + 6), rd8(UNIT + 7));
+    c->r[31] = ra;
+    return 1;
+}
+
 /* ov1 800CBCBC(knight, class): a special class goes on without moving a class line (D_8009B32C has the
  * 36 base classes only) */
 int hook_f_ov1_800CBCBC(Ctx *c) {

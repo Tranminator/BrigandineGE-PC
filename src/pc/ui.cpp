@@ -445,6 +445,9 @@ static void tab_system(void) {
                                 "to 19, the last tier from 20).");
         help_point("STR, INT, AGI", "Together 192, as Lance's at level 1, shared in the knight's own "
                                     "proportions.");
+        help_point("Rune Power", "Each level above 1 is taken back at its average gain. It bounds the total "
+                                 "Cost of the monsters a knight leads; some knights have little of it by "
+                                 "design (Cador, as Esclados or Shred).");
         help_point("Level-ups", "The game's own, in the knight's own class.");
         help_note("Used when a new game starts (after SELECT RULER): ticking it later does not change a game "
                   "in progress.");

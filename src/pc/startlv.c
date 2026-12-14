@@ -15,6 +15,10 @@
  *     own classes grow faster than the knights they were made from, so they are not used for this.
  *   - STR + INT + AGI = 192 (Lance's level-1 total, the anchor), split in proportion to the knight's own
  *     STR / INT / AGI.
+ *   - Rune Power (+16 u16: with the 2 items' +14 it bounds the total Cost of the monsters the knight
+ *     leads, ov1 800C44A0 / 800C43DC): each level taken back at its average gain. A level-up adds
+ *     0..2 + 7 / 6 / 5 / 3 by the high nibble 1 / 2 / 3 / 4 of +15 (main 800358A4), so 1 + that.
+ *     Low results are the game's own design: knights like Esclados or Shred come out as low.
  * Later level-ups are the game's own.
  *
  * When: SELECT RULER's Yes / No (state 20) arms it, with a copy of the 12 knights' records as they are
@@ -96,21 +100,35 @@ static void split(const int in[3], int out[3]) {
     }
 }
 
+/* the average Rune Power a level-up adds (main 800358A4) */
+static int rune_gain(u32 r) {
+    switch (rd8(r + 15) & 0xF0) {
+    case 0x10: return 8;
+    case 0x20: return 7;
+    case 0x30: return 6;
+    case 0x40: return 4;
+    default:   return 1;
+    }
+}
+
 static void apply(int i) {
     u32 r = rec(i);
-    int lv = rd8(r + 5), hp = rd16(r + 8), mp = rd16(r + 10);
+    int lv = rd8(r + 5), hp = rd16(r + 8), mp = rd16(r + 10), rp = rd16(r + 16);
     int st[3] = { rd8(r + 12), rd8(r + 13), rd8(r + 14) }, ns[3], dh, dm;
     level_back(i, lv, &dh, &dm);
     split(st, ns);
     int nhp = hp - dh > 1 ? hp - dh : 1, nmp = mp - dm > 0 ? mp - dm : 0;
+    int nrp = rp - (lv - 1) * rune_gain(r);
+    if (nrp < 0) nrp = 0;
     wr8(r + 5, 1);
     wr16(r + 6, 0);
     wr16(r + 8, (u16)nhp);
     wr16(r + 10, (u16)nmp);
+    wr16(r + 16, (u16)nrp);
     for (int k = 0; k < 3; k++) wr8(r + 12 + k, (u8)(ns[k] > 200 ? 200 : ns[k]));
     if (trace())
-        rt_log("[startlv] knight %d (kingdom %d): level %d -> 1, HP %d -> %d, MP %d -> %d, STR/INT/AGI %d/%d/%d -> %d/%d/%d",
-               KNIGHT[i].knight, rd8(r + 32), lv, hp, nhp, mp, nmp, st[0], st[1], st[2], ns[0], ns[1], ns[2]);
+        rt_log("[startlv] knight %d (kingdom %d): level %d -> 1, HP %d -> %d, MP %d -> %d, STR/INT/AGI %d/%d/%d -> %d/%d/%d, Rune Power %d -> %d",
+               KNIGHT[i].knight, rd8(r + 32), lv, hp, nhp, mp, nmp, st[0], st[1], st[2], ns[0], ns[1], ns[2], rp, nrp);
 }
 
 static int s_armed;

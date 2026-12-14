@@ -124,7 +124,8 @@ ruler's lieutenant (Lance–Gereint, Vaynard–Guinglain, Lyonesse–Kiloph, Cai
 Zemeckis–Cador) start at level 1, EXP 0; computer kingdoms keep the game's own levels and stats. HP and MP:
 each level above 1 taken back at its average gain along the classes the knight would have grown through
 (base class to level 9, next tier to 19, last tier from 20). STR + INT + AGI = 192 (Lance's at level 1),
-shared in the knight's own proportions. Level-ups afterwards are the game's own. The original game would not
+shared in the knight's own proportions. Rune Power (the total Cost of monsters a knight may lead): each
+level taken back at its average gain. Level-ups afterwards are the game's own. The original game would not
 know the new item in a card save.
 
 **Starred monsters** (a gameplay change, for every kingdom): a summoned monster whose stats came out among

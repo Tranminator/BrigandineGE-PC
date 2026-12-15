@@ -60,12 +60,13 @@ static inline void wr8(u32 a, u8 v) {
     mem_wr_slow(a, v, 1);
 }
 /* A byte at offset 8 (recomp.py): a ruler's stock count of item id is at 0x800ADD38 + ruler * 158 + 8 + id,
- * 148 counts a ruler; the count of a new item, id 148, would be the block's +156 (other data), so that one
- * is kept elsewhere (items.c). */
+ * 148 counts a ruler; the counts of the new items, ids 148 and 149, would be the block's +156 and +157
+ * (other data), so those are kept elsewhere (items.c). */
 u8 *items_stock148(u32 ruler);
-static inline u32 stock148(u32 a) { u32 d = (a & 0x1FFFFFFFu) - 0x000ADDD4u; return d < 6u * 158u && d % 158u == 0 ? d / 158u : 6u; }
-static inline u32 rd8_o8(u32 a) { u32 r = stock148(a); return r < 6 ? *items_stock148(r) : rd8(a); }
-static inline void wr8_o8(u32 a, u8 v) { u32 r = stock148(a); if (r < 6) *items_stock148(r) = v; else wr8(a, v); }
+/* the stock count of a new item (id 148: ruler block +156, id 149: +157) -> its slot (ruler + 6 * (id - 148)), 12 = none */
+static inline u32 stock148(u32 a) { u32 d = (a & 0x1FFFFFFFu) - 0x000ADDD4u, o = d % 158u; return d < 6u * 158u && o < 2u ? d / 158u + 6u * o : 12u; }
+static inline u32 rd8_o8(u32 a) { u32 r = stock148(a); return r < 12 ? *items_stock148(r) : rd8(a); }
+static inline void wr8_o8(u32 a, u8 v) { u32 r = stock148(a); if (r < 12) *items_stock148(r) = v; else wr8(a, v); }
 /* Host pointer to PS1 RAM (for HLE code). */
 static inline void *ram_ptr(u32 a) { return g_ram + (a & (RAM_SIZE - 1)); }
 

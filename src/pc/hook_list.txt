@@ -115,4 +115,6 @@ imm:ov1:0x800CA7D4   # EQUIP / ITEM list of the stock: slti 148, 149 with the ar
 !0x8002C78C      # STATUS / EQUIP stats from items: the same (items.c)
 !ov1:0x800CBED8  # strategy: CLASS list of a knight (special classes change class, classchg.c)
 !ov1:0x800CBCBC  # strategy: put a class on a knight; a special class without moving a class line (classchg.c)
+!ov1:0x800CA7E8  # strategy: ITEM list of the stock + which may be used: Rebirth Elixir on a knight above level 1 (items.c)
+!ov1:0x800C8FC4  # strategy: ITEM menu (use an item), per frame: Rebirth Elixir's effect after the game's (items.c)
 !ov1:0x800CBDB0  # strategy: CLASS window on a knight of class 103-106 (King, Mad Tyrant, Killer Doll, Blade Master) takes the knight way (classchg.c)

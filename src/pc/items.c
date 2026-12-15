@@ -1,5 +1,7 @@
-/* New items: the game's item table moved to free RAM with room after its 148 items, and the first new
- * one, Brigandine (a gold star before its name: STAR_CHAR below), a heavy armor nobody wears at first.
+/* New items: the game's item table moved to free RAM with room after its 148 items, and the new ones
+ * (a gold star before their names: STAR_CHAR below): Brigandine (id 148), a heavy armor nobody wears at
+ * first, and Rebirth Elixir (id 149), used from the ITEM menu: a knight's level -1, its stats kept (see
+ * rebirth_used at the end). Each has its own F2 > System box, off by default.
  *
  * The game: the item table is main EXE data at 0x80081BCC, 148 items x 20 bytes:
  *   +0 name (pointer), +4 type (0 = used from the ITEM menu, 1..27 = equipment: 2 sword, 0x0F heavy
@@ -13,10 +15,12 @@
  * Stock: each ruler's 158-byte block (0x800ADD38 + ruler * 158) has 148 counts, +8 + id; the count of
  * id 148 would be the block's +156, which is other data. Every count is read and written as a byte at
  * offset 8 from block + id, so recomp.py makes each byte access at offset 8 rt.h rd8_o8 / wr8_o8, which
- * send block + 156 reached that way to items_stock148() here (6 bytes in low RAM, STOCK). Lists of the
- * stock stop at id 148 (slti 148): the EQUIP list's (ov1 800CA7D4, hook_list imm:) goes to 149. The
- * game's card save holds 148 counts: the 6 counts of id 148 are kept in the save file after it
- * (items_card_*, called from stars.c, which does the same for the monsters' stars).
+ * send block + 156 and + 157 (ids 148, 149) reached that way to items_stock148() here (12 bytes in low
+ * RAM, STOCK; no other access of the game reaches those bytes at offset 8: checked with
+ * BRIG_ITEMS_TRACE=3 over a turn). Lists of the stock stop at id 148 (slti 148): the EQUIP / ITEM list's
+ * (ov1 800CA7D4, hook_list imm:) goes past the last new item that is on. The game's card save holds 148
+ * counts: the new items' counts are kept in the save file after it (items_card_*, called from stars.c,
+ * which does the same for the monsters' stars).
  *
  * Knights (static table 0x800973B0, 114 x 40 bytes): +0 name, +4 class, +28 the weapon
  * slot, +29 the armor / accessory slot (0xFF = empty). Brigandine is on no one at first (how it comes
@@ -65,6 +69,11 @@
 
 #define GOLDEN_ID       148
 #define GOLDEN_NAME     "Brigandine"
+#define REBIRTH_ID      149
+#define REBIRTH_NAME    "Rebirth Elixir"
+#define REBIRTH_NAMES   (NAMES + 12)                /* after "\x80Brigandine": 16 bytes, to 0x8000B41C */
+#define REBIRTH_DESC    (DESC + 0x20)
+#define REBIRTH_TEXT    "Level -1, current stats are kept"
 
 /* the gold star before its name: the game's ASCII text (the English patch, main 8006F6BC: a character's
  * width from the byte table 0x8006F6C8 + c, its 8x12 cell from the STAY.BIN font sheet at VRAM 960,256,
@@ -89,7 +98,7 @@
 #define RULERS       0x800ADD38u
 #define RULER_SIZE   158
 #define ISCALIO      4
-#define STOCK        0x8000B480u                    /* the 6 rulers' counts of id 148 (after the names) */
+#define STOCK        0x8000B480u                    /* the 6 rulers' counts of id 148, then of id 149 (after the names) */
 #define CLASS_MASKS  0x800DA768u                    /* ov1 data: item types each class may use */
 #define RULER_MASK   0x00200002u                    /* the game's for these classes: accessories (types 1, 0x15) */
 #define OLD_GEAR     (RULER_MASK | 1u << 2 | 1u << 0x0F)   /* an earlier build's: + swords, heavy armor */
@@ -121,7 +130,7 @@ static void wr_str(u32 a, const char *s) { do wr8(a++, (u8)*s); while (*s++); }
 /* the copy is made (again) whenever it is missing or out of date: at boot, after anything that clears low
  * RAM, and after a save state made by a build whose new items differed (KEEP_VER is bumped then) */
 #define TABLE_VER    0x8000B3FCu                    /* last word before the names: the copy's version */
-#define KEEP_VER     0x49544D06u                    /* "ITM" + 6: its own effect text; Brigandine, star in its name, no Resist (bump on table changes) */
+#define KEEP_VER     0x49544D08u                    /* "ITM" + 8: Rebirth Elixir; Brigandine's own effect text, star in its name, no Resist (bump on table changes) */
 static void table_ready(void) {
     if (rd32(TABLE_VER) == KEEP_VER && rd32(TABLE) == rd32(GAME_TABLE)) return;
     for (u32 i = 0; i < GAME_COUNT * ITEM_SIZE; i += 4) wr32(TABLE + i, rd32(GAME_TABLE + i));
@@ -135,15 +144,23 @@ static void table_ready(void) {
     wr8(e + 5, 0x10);                               /* "Immune to abnormal status" (as Pureblood Pin; 800365AC below) */
     wr8(e + 10, 15);                                /* DEF +15 */
     wr8(e + 11, 15);                                /* HP +15 */
+    wr8(REBIRTH_NAMES, STAR_CHAR);                  /* "\x80Rebirth Elixir": used from the ITEM menu */
+    wr_str(REBIRTH_NAMES + 1, REBIRTH_NAME);
+    wr_str(REBIRTH_DESC, REBIRTH_TEXT);
+    e = TABLE + REBIRTH_ID * ITEM_SIZE;
+    wr32(e, REBIRTH_NAMES);
+    wr8(e + 4, 0);                                  /* type 0: the ITEM menu's (its effect: rebirth_used below) */
+    wr8(e + 5, 0);                                  /* a text line (items_desc gives its own; the ITEM menu acts by id) */
     wr32(TABLE_VER, KEEP_VER);                      /* in id 255's record: 0xFF is an empty slot, never read */
     if (trace()) rt_log("[items] table at %08X, %s = id %d", TABLE, GOLDEN_NAME, GOLDEN_ID);
 }
 
 /* hook_list "imm:" addiu 0x1BCC (the item table's low half): the moved table; ov1 800CA7D4 slti 148
- * (the EQUIP / ITEM list of the stock): 149 with Brigandine */
+ * (the EQUIP / ITEM list of the stock): past the last new item that is on (an item that is off has no
+ * stock, so it is never listed) */
 int items_imm(u32 addr, s32 *value) {
     if (addr == 0x800CA7D4u && *value == GAME_COUNT) {
-        *value = GAME_COUNT + (g_settings.golden_brigandine ? 1 : 0);
+        *value = g_settings.rebirth_elixir ? REBIRTH_ID + 1 : g_settings.golden_brigandine ? GOLDEN_ID + 1 : GAME_COUNT;
         return 1;
     }
     if (*value != 0x1BCC) return 0;
@@ -173,23 +190,37 @@ static u32 wearer(void) {
     return 0;
 }
 
-/* rt.h rd8_o8 / wr8_o8: a ruler's count of id 148 */
-u8 *items_stock148(u32 ruler) { return (u8 *)ram_ptr(STOCK + ruler); }
-
-/* F2 > Cheats > Exclusive: the new items (not the game's 148), each with its own stock count.
- * Only Brigandine for now, while it is on and the table copy is in place. */
-int items_exclusive_count(void) {
-    return g_settings.golden_brigandine && rd32(TABLE + GOLDEN_ID * ITEM_SIZE) == NAMES ? 1 : 0;
+/* rt.h rd8_o8 / wr8_o8: a ruler's count of a new item (slot = ruler + 6 * (id - 148)) */
+u8 *items_stock148(u32 slot) {
+    if (slot >= 6 && trace() >= 3) rt_log("[items] stock of id 149, ruler %u, reached", slot - 6);
+    return (u8 *)ram_ptr(STOCK + slot);
 }
-const char *items_exclusive_name(int i) { return i == 0 ? GOLDEN_NAME : ""; }
+static u32 stock_of(int id, int ruler) { return STOCK + (u32)(id - GOLDEN_ID) * 6 + (u32)ruler; }
+
+/* F2 > Cheats > Exclusive: the new items (not the game's 148), each with its own stock count, while it is
+ * on and the table copy is in place */
+static int excl_ids(int out[2]) {
+    int n = 0;
+    if (g_settings.golden_brigandine && rd32(TABLE + GOLDEN_ID * ITEM_SIZE) == NAMES) out[n++] = GOLDEN_ID;
+    if (g_settings.rebirth_elixir && rd32(TABLE + REBIRTH_ID * ITEM_SIZE) == REBIRTH_NAMES) out[n++] = REBIRTH_ID;
+    return n;
+}
+static int excl_id(int i) { int ids[2], n = excl_ids(ids); return i >= 0 && i < n ? ids[i] : -1; }
+int items_exclusive_count(void) { int ids[2]; return excl_ids(ids); }
+const char *items_exclusive_name(int i) {
+    int id = excl_id(i);
+    return id == GOLDEN_ID ? GOLDEN_NAME : id == REBIRTH_ID ? REBIRTH_NAME : "";
+}
 int items_exclusive_have(int ruler, int i) {
-    return i == 0 && ruler >= 0 && ruler < 6 ? *items_stock148((u32)ruler) : 0;
+    int id = excl_id(i);
+    return id >= 0 && ruler >= 0 && ruler < 6 ? rd8(stock_of(id, ruler)) : 0;
 }
 int items_exclusive_give(int ruler, int i, int n, int max) {
-    if (i != 0 || ruler < 0 || ruler >= 6 || n <= 0 || !items_exclusive_count()) return 0;
-    u8 *c = items_stock148((u32)ruler);
-    int now = *c + n > max ? max : *c + n, got = now - *c;
-    if (got > 0) { *c = (u8)now; rt_log("[items] cheat: %d %s to ruler %d (stock %d)", got, GOLDEN_NAME, ruler, now); }
+    int id = excl_id(i);
+    if (id < 0 || ruler < 0 || ruler >= 6 || n <= 0) return 0;
+    u32 c = stock_of(id, ruler);
+    int now = rd8(c) + n > max ? max : rd8(c) + n, got = now - rd8(c);
+    if (got > 0) { wr8(c, (u8)now); rt_log("[items] cheat: %d %s to ruler %d (stock %d)", got, items_exclusive_name(i), ruler, now); }
     return got > 0 ? got : 0;
 }
 
@@ -227,7 +258,7 @@ static void ruler_gear(void) {
 static void star_cell(void);
 void items_vblank(void) {
     int on = g_settings.golden_brigandine;
-    if (on) {
+    if (on || g_settings.rebirth_elixir) {
         star_cell();
         if (rd8(WIDTHS + STAR_CHAR) != STAR_WIDTH) wr8(WIDTHS + STAR_CHAR, STAR_WIDTH);   /* (main EXE code there: never run from RAM) */
     }
@@ -247,6 +278,7 @@ void items_vblank(void) {
     for (int r = 0; r < 6; r++) {
         if (!on && rd8(STOCK + r)) wr8(STOCK + r, 0);
         stocked += rd8(STOCK + r);
+        if (!g_settings.rebirth_elixir && rd8(stock_of(REBIRTH_ID, r))) wr8(stock_of(REBIRTH_ID, r), 0);   /* unticked: out of every stock */
     }
     if (!on) { nowhere = 0; return; }
     if (rd8(EQUIP_UNIT + 36) == GOLDEN_ID || rd8(EQUIP_UNIT + 37) == GOLDEN_ID) worn++;
@@ -257,22 +289,33 @@ void items_vblank(void) {
     put_on(k);
 }
 
-/* the card save: after the game's data, at the file's end, the counts of id 148 (stars.c calls these) */
-#define CARD_TAIL 12                                /* tag 'B', the save's XOR byte and size low byte, 6 counts, 2 spare, XOR */
+/* the card save: after the game's data, at the file's end, the counts of the new items (stars.c calls
+ * these). Tag 'C' (20 bytes): the save's XOR byte and size low byte, 6 counts of id 148, 6 of id 149,
+ * 2 spare, XOR. An earlier build wrote tag 'B' (12 bytes: 6 counts of id 148, 2 spare), which is then
+ * the last 12 of these 20. */
+#define CARD_TAIL 20
+#define OLD_TAIL  12
 u32 items_card_room(void) { return CARD_TAIL; }
 void items_card_block(u8 *blk, u8 save_xor, u8 save_size) {
     memset(blk, 0, CARD_TAIL);
-    blk[0] = 'B'; blk[1] = save_xor; blk[2] = save_size;
-    for (int r = 0; r < 6; r++) blk[3 + r] = rd8(STOCK + r);
+    blk[0] = 'C'; blk[1] = save_xor; blk[2] = save_size;
+    for (int r = 0; r < 12; r++) blk[3 + r] = rd8(STOCK + r);
     for (int i = 0; i < CARD_TAIL - 1; i++) blk[CARD_TAIL - 1] ^= blk[i];
-    if (trace()) rt_log("[items] card save: %s in stock %u %u %u %u %u %u", GOLDEN_NAME, blk[3], blk[4], blk[5], blk[6], blk[7], blk[8]);
+    if (trace()) rt_log("[items] card save: %s in stock %u %u %u %u %u %u, %s %u %u %u %u %u %u", GOLDEN_NAME, blk[3], blk[4], blk[5],
+                        blk[6], blk[7], blk[8], REBIRTH_NAME, blk[9], blk[10], blk[11], blk[12], blk[13], blk[14]);
+}
+static int card_ok(const u8 *blk, int n, u8 tag, u8 save_xor, u8 save_size) {
+    u8 x = 0;
+    for (int i = 0; i < n; i++) x ^= blk[i];
+    return blk[0] == tag && blk[1] == save_xor && blk[2] == save_size && x == 0;
 }
 void items_card_read(const u8 *blk, u8 save_xor, u8 save_size) {
-    u8 x = 0;
-    for (int i = 0; i < CARD_TAIL; i++) x ^= blk ? blk[i] : 0;
-    int ok = blk && blk[0] == 'B' && blk[1] == save_xor && blk[2] == save_size && x == 0;
-    for (int r = 0; r < 6; r++) wr8(STOCK + r, ok ? blk[3 + r] : 0);
-    if (trace()) rt_log("[items] card load: %s", ok ? "stock of id 148 read" : "no block, stock of id 148 empty");
+    int now = blk && card_ok(blk, CARD_TAIL, 'C', save_xor, save_size);
+    const u8 *old = blk ? blk + CARD_TAIL - OLD_TAIL : NULL;
+    int was = !now && old && card_ok(old, OLD_TAIL, 'B', save_xor, save_size);
+    for (int r = 0; r < 6; r++) wr8(STOCK + r, now ? blk[3 + r] : was ? old[3 + r] : 0);
+    for (int r = 0; r < 6; r++) wr8(STOCK + 6 + r, now ? blk[9 + r] : 0);
+    if (trace()) rt_log("[items] card load: %s", now ? "stock of ids 148, 149 read" : was ? "an earlier build's block: stock of id 148 read" : "no block, new items' stock empty");
 }
 
 /* main 800365AC(battle unit, id): 1 when one of the unit's two items (+70 / +71) is id. Replaced: asked
@@ -317,12 +360,14 @@ int hook_f_main_8002C78C(Ctx *c) {                  /* the STATUS / EQUIP copy: 
     return 1;
 }
 
-/* stars.c, before a string draw of main 800205B4: Brigandine's effect text (ov1 800C9DE4 draws an
- * item's, s4 = its record) */
+/* stars.c, before a string draw of main 800205B4: the new items' effect texts (ov1 800C9DE4 draws an
+ * item's, s4 = its record, in EQUIP and ITEM alike) */
 void items_desc(Ctx *c) {
-    if (c->r[31] == 0x800C9E00u && c->r[20] == TABLE + GOLDEN_ID * ITEM_SIZE && g_settings.golden_brigandine &&
-        rd32(TABLE + GOLDEN_ID * ITEM_SIZE) == NAMES)
+    if (c->r[31] != 0x800C9E00u) return;
+    if (c->r[20] == TABLE + GOLDEN_ID * ITEM_SIZE && g_settings.golden_brigandine && rd32(TABLE + GOLDEN_ID * ITEM_SIZE) == NAMES)
         c->r[4] = DESC;
+    if (c->r[20] == TABLE + REBIRTH_ID * ITEM_SIZE && g_settings.rebirth_elixir && rd32(TABLE + REBIRTH_ID * ITEM_SIZE) == REBIRTH_NAMES)
+        c->r[4] = REBIRTH_DESC;
 }
 
 /* stars.c: a string led by the star character (Brigandine's name, wherever the game has it): its
@@ -337,7 +382,7 @@ static const char *const STAR_ROWS[12] = {   /* the star's 8x12 cell: 1 white, 2
 };
 /* hdtext.c: the star's texels, for the HD copy of the sheet (made from the upload, before the star is in) */
 int items_star_glyph(u8 cell[12][8]) {
-    if (!g_settings.golden_brigandine) return 0;
+    if (!g_settings.golden_brigandine && !g_settings.rebirth_elixir) return 0;
     for (int r = 0; r < 12; r++)
         for (int i = 0; i < 8; i++) cell[r][i] = STAR_ROWS[r][i] == '.' ? 0 : (u8)(STAR_ROWS[r][i] - '0');
     return 1;
@@ -380,4 +425,85 @@ static void star_cell(void) {
         for (int i = 0; i < 2; i++) g_vram[(CELL_Y + r) * VRAM_W + CELL_X + i] = STAR_CELL[r][i];
     hw_vram_changed(CELL_X, CELL_Y, 2, 12);
     if (trace()) rt_log("[items] star drawn into the font sheet");
+}
+
+/* Rebirth Elixir: used from the ITEM menu on a knight, its level goes down by one, its stats stay.
+ * The game: the ITEM menu (ov1 800C8FC4, each frame) asks "<item> will be used?"; on Yes it takes one
+ * from the stock of the castle's owner (D_800DC67C: its ruler block +8 + id) and does the effect of
+ * ids 0..11 (a jump table; others: nothing), on the STATUS copy 0x800ADC48 (+4 0 = a knight, +6 its
+ * index, +0x10 EXP, +0x12 level) and on the knight's record (+5 level, +6 EXP). The used item's id is
+ * D_800DC674. Here: after the game's frame, one Rebirth Elixir fewer in that stock = it was used.
+ * A knight's EXP is a running total: at level L it is at least need(class, L - 1), where need(class, n)
+ * = sum over v < n of (class +0x18 u16 + class +0x1A * v + (v + 1)^2) (main 8002E714; level 30 = the
+ * cap). Level L - 1 keeps the EXP made in level L (not past its next level). Class, stars, HP, MP,
+ * STR / INT / AGI, Rune Power stay. On a monster or a knight at level 1 the list shows it greyed (as
+ * the game's items it may not use); should it be used anyway, it does nothing and goes back to the stock. */
+#define USED_ID     0x800DC674u
+#define OWNER       0x800DC67Cu
+#define CLASSES     0x800999ECu
+#define UNIT_COPY   EQUIP_UNIT
+
+static u32 need(int cls, int lv) {
+    u32 base = rd16(CLASSES + (u32)cls * 48 + 0x18), slope = rd8(CLASSES + (u32)cls * 48 + 0x1A), t = 0;
+    for (int v = 0; v < lv; v++) t += base + slope * (u32)v + (u32)(v + 1) * (u32)(v + 1);
+    return t;
+}
+
+static void rebirth_used(u32 stock) {
+    int knight = rd8(UNIT_COPY + 4) == 0;
+    u32 k = KNIGHTS + rd8(UNIT_COPY + 6) * (u32)KNIGHT_SIZE;
+    int lv = knight ? rd8(k + 5) : 0;
+    if (!knight || lv < 2) {
+        wr8(stock, (u8)(rd8(stock) + 1));
+        if (trace()) rt_log("[items] %s on %s: no effect, back to the stock", REBIRTH_NAME, knight ? "a level-1 knight" : "a monster");
+        return;
+    }
+    int cls = rd8(k + 4);
+    u32 exp = rd16(k + 6), from = need(cls, lv - 1), to = need(cls, lv - 2);
+    u32 made = exp > from ? exp - from : 0, room = from - to - 1;
+    u32 nexp = to + (made < room ? made : room);
+    wr8(k + 5, (u8)(lv - 1));
+    wr16(k + 6, (u16)nexp);
+    wr8(UNIT_COPY + 0x12, (u8)(lv - 1));
+    wr16(UNIT_COPY + 0x10, (u16)nexp);
+    if (trace()) rt_log("[items] %s on %s: level %d -> %d, EXP %u -> %u", REBIRTH_NAME, knight_name(k), lv, lv - 1, exp, nexp);
+}
+
+/* ov1 800CA7E8: the ITEM list of the stock (ids D_800DC690 + i * 2, D_800DC680 of them) and whether
+ * each may be used on the unit (D_800DC7B8 + i: 0 yes, 1 no; ids it does not know: no). Rebirth Elixir:
+ * on a knight above level 1. */
+#define LIST_IDS    0x800DC690u
+#define LIST_N      0x800DC680u
+#define LIST_OFF    0x800DC7B8u
+static int rebirth_usable(void) {
+    return rd8(UNIT_COPY + 4) == 0 && rd8(KNIGHTS + rd8(UNIT_COPY + 6) * (u32)KNIGHT_SIZE + 5) >= 2;
+}
+void f_ov1_800CA7E8(Ctx *c);
+int hook_f_ov1_800CA7E8(Ctx *c) {
+    static int inside;
+    if (inside) return 0;
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_ov1_800CA7E8(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    int n = (int)rd32(LIST_N);
+    for (int i = 0; i < n && i < 148; i++)
+        if (rd8(LIST_IDS + (u32)i * 2) == REBIRTH_ID) wr8(LIST_OFF + (u32)i, rebirth_usable() ? 0 : 1);
+    return 1;
+}
+
+void f_ov1_800C8FC4(Ctx *c);
+int hook_f_ov1_800C8FC4(Ctx *c) {
+    static int inside;
+    if (inside) return 0;
+    int owner = (int)rd32(OWNER);
+    u32 stock = owner >= 0 && owner < 6 ? stock_of(REBIRTH_ID, owner) : 0;
+    int before = stock ? rd8(stock) : 0;
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_ov1_800C8FC4(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    if (!stock || !g_settings.rebirth_elixir || rd32(USED_ID) != REBIRTH_ID || rd8(stock) != before - 1) return 1;
+    rebirth_used(stock);
+    f_ov1_800CA7E8(c);                              /* the ITEM list again, with the count (the game does it for ids 0..11) */
+    c->r[29] = sp; c->r[31] = ra;
+    return 1;
 }

@@ -391,6 +391,21 @@ static void tab_system(void) {
     });
     ImGui::Spacing();
 
+    bool rebirth = g_settings.rebirth_elixir != 0;
+    if (ImGui::Checkbox("Rebirth Elixir", &rebirth)) g_settings.rebirth_elixir = rebirth;
+    help("rebirth", "Rebirth Elixir", [] {
+        help_text("A new item, used from the ITEM menu, shown with a gold star before its name.");
+        ImGui::Spacing();
+        help_point("Effect", "The knight's level goes down by one. HP, MP, STR, INT, AGI and Rune Power stay as they are, "
+                   "so its later level-ups add to them again.");
+        help_point("EXP", "The EXP made toward the next level is kept (up to the lower level's next level).");
+        help_point("Class", "The class and its stars stay, even below level 10 or 20.");
+        help_point("Who", "Knights only. On a monster or a knight at level 1 it does nothing and goes back to the stock.");
+        help_point("At the start", "Nobody has it.");
+        help_note("Off by default. Unticked, it is out of every stock.");
+    });
+    ImGui::Spacing();
+
     bool rg = g_settings.ruler_gear != 0;
     if (ImGui::Checkbox("Special classes: base class equipment", &rg)) g_settings.ruler_gear = rg;
     help("gear", "Special classes: base class equipment", [] {

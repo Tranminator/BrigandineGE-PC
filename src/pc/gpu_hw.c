@@ -428,13 +428,19 @@ static void lay_emit_sprites(void);
 static int s_nlay;   /* glyphs held for laying out (lay_emit) */
 static int s_npq;    /* glyph quads held for laying out (poly_emit) */
 static int s_npblank; /* ... and blank quads (spaces) skipped among them */
+static struct { int x, y; u32 clut; } s_lblank[64];   /* blank sprites (spaces) skipped among the held glyph sprites */
+static int s_nlblank;
 /* the line drawn last (kept between holds: a space the game draws as a blank sprite ends a hold) */
-static struct { int on, y, h, end; float pen; } s_ll;
+static struct { int on, y, h, end, lx; float pen; } s_ll;   /* lx: the last glyph's x */
 /* the lines laid out this frame, each where the game's ended and where the HD letters end: a small
  * sprite the game sets right after a line's last letter (the A / B mark after a magic's name, "Healing
  * Word" then its mark) follows the HD letters, else it sat on the last letter or off it */
-static struct { int y, h, end; float pen, rise; } s_le[128];
+typedef struct { int y, h, end, lx; float pen, rise; } LineEnd;
+static LineEnd s_le[128];
 static int s_nle;
+/* the laid lines of the last two frames drawn (one per display buffer: the game draws to each in turn) */
+static LineEnd s_lold[2][128];
+static int s_nlold[2];
 static void flush(void) {
     lay_emit();
     if (!s_nverts) { s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; return; }
@@ -770,7 +776,7 @@ int hw_set_scale(int scale) {
 
 int hw_scale(void) { return g_hw_on ? s_scale : 1; }
 int hw_max_scale(void) { init_once(); return s_max_scale; }
-void hw_invalidate(void) { s_nle = 0; s_nlay = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
+void hw_invalidate(void) { s_nle = 0; s_nlold[0] = s_nlold[1] = 0; s_nlay = 0; s_nlblank = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
 
 /* ------------------------------------------------------------------ primitive intake */
 static void begin_prim(int semi_mode_needed, int text) {
@@ -861,10 +867,27 @@ static int lay_cmp(const void *a, const void *b) {
     const LayG *p = (const LayG *)a, *q = (const LayG *)b;
     return p->y != q->y ? p->y - q->y : p->x - q->x;
 }
+static int lay_cmp_clut(const void *a, const void *b) {
+    const LayG *p = (const LayG *)a, *q = (const LayG *)b;
+    return p->clut != q->clut ? (p->clut > q->clut) - (p->clut < q->clut) : p->x - q->x;
+}
 static void lay_emit_sprites(void) {
     if (!s_nlay) return;
     int n = s_nlay; s_nlay = 0;
+    /* the spaces held with them (a copy: drawing below may lay out again, with nothing held) */
+    int nbl = s_nlblank; s_nlblank = 0;
+    struct { int x, y; u32 clut; } bl[64];
+    memcpy(bl, s_lblank, sizeof bl[0] * (size_t)nbl);
     qsort(s_lay, (size_t)n, sizeof s_lay[0], lay_cmp);
+    /* two texts on the same row, each in its own palette (the castle screen: its title drawn twice,
+     * two strings set letter between letter), sorted by x came out one line of both: a row whose
+     * palette changes back and forth many times is laid out one palette after the other. (A word in
+     * another colour inside a sentence changes it twice) */
+    for (int a = 0, b; a < n; a = b) {
+        int sw = 0;
+        for (b = a + 1; b < n && s_lay[b].y == s_lay[a].y; b++) sw += s_lay[b].clut != s_lay[b - 1].clut;
+        if (sw > 8) qsort(&s_lay[a], (size_t)(b - a), sizeof s_lay[0], lay_cmp_clut);
+    }
     int sx0 = g_gpu.area_x0, sy0 = g_gpu.area_y0, sx1 = g_gpu.area_x1, sy1 = g_gpu.area_y1, ssm = g_gpu.semi_mode;
     float pen = s_ll.pen, nshift = 0, pshift = 0;   /* pshift: how far the last glyph moved off the game's place */
     int nrun = 0;   /* in a number that follows its words: moved with them by nshift */
@@ -874,9 +897,26 @@ static void lay_emit_sprites(void) {
          * word follows the HD words at the game's space); a wider gap (another column) starts again
          * where the game's letter is */
         const LayG *P = i > 0 ? &s_lay[i - 1] : NULL;
-        int py = P ? P->y : s_ll.y, ph = P ? P->h : s_ll.h, pend = P ? P->x + P->w : s_ll.end;
+        int py = P ? P->y : s_ll.y, ph = P ? P->h : s_ll.h, pend = P ? P->x + P->w : s_ll.end, px = P ? P->x : s_ll.lx;
         int gap = L->x - pend;
         int cont = (P || s_ll.on) && py == L->y && ph == L->h && gap > -P_W(P) && gap <= 12;
+        /* the first glyph held: its line may have been drawn before something else (the prologue's
+         * last word after a castle on the map), so the last line drawn is not its; one of the frame's
+         * laid lines it goes on */
+        /* (or, drawn before the rest of its line - the game sets "land" first, then the castle, then the
+         * other lines - the same line laid a frame or two ago, in this buffer) */
+        if (!P && !cont)
+            for (int f = 0; f < 3 && !cont; f++) {
+                const LineEnd *le = f == 0 ? s_le : s_lold[f - 1];
+                int nl = f == 0 ? s_nle : s_nlold[f - 1];
+                for (int k = nl - 1, e = nl > 128 ? nl - 128 : 0; k >= e; k--) {
+                    const LineEnd *q = &le[k % 128];
+                    int g = L->x - q->end;
+                    if (q->y == L->y && q->h == L->h && g > -L->w && g <= 12 && L->x > q->lx) {
+                        cont = 1; gap = g; pen = q->pen; px = q->lx; break;
+                    }
+                }
+            }
         /* a space the patch set inside a punctuation glyph (a comma and its space in one sprite): the
          * ink gap after it beyond a pixel or two */
         float sp = 0;
@@ -890,6 +930,12 @@ static void lay_emit_sprites(void) {
             int ig = (L->x + L->gl) - (P->x + P->gr + 1) - 1;
             if (ig >= 3) sp = (float)ig;
         }
+        /* ... or the game's space sprite between the two: letters set in cells wider than their advance
+         * overlap (the prologue: 12-px sprites 6-7 px apart), so no gap tells the space; it is the space
+         * sprite's own advance, its left edge to the next letter's */
+        if (cont && gap <= 1)
+            for (int k = 0; k < nbl; k++)
+                if (bl[k].y == L->y && bl[k].x > px && bl[k].x < L->x && (bl[k].clut == L->clut || (P && bl[k].clut == P->clut))) { sp = (float)(L->x - bl[k].x); break; }
         /* digits, and what follows one ("676/676", "4-6"), stay where the game sets them: columns of
          * figures, right-aligned numbers. A number inside a sentence (a word, a space, the number:
          * "by around 18") follows its words, all its figures moved as one (left where the game set
@@ -898,7 +944,7 @@ static void lay_emit_sprites(void) {
         if (fig && cont) {
             /* (a letter, a space, a figure: "around 18", "Lv 27"; not a column of figures a wider gap
              * off its label, "HP   676", "Exp.   11620", nor what follows a figure, "676/676", "4- 6") */
-            if (L->cls == 1 && P && P->cls == 3 && gap > 1 && gap <= 6) { run = 1; nshift = pen + (float)gap - L->ox - (float)L->x; }
+            if (L->cls == 1 && P && P->cls == 3 && ((gap > 1 && gap <= 6) || sp > 0)) { run = 1; nshift = pen + (gap > 1 ? (float)gap : sp) - L->ox - (float)L->x; }
             /* (a sign the line moved, then its figures: "+30", "+1", set after it at the HD advances) */
             else if (L->cls == 1 && P && P->cls == 0 && gap <= 6 && !nrun && pshift != 0) { run = 1; nshift = pen + (gap > 1 ? (float)gap : 0) - L->ox - (float)L->x; }
             else if (nrun) run = 1;
@@ -908,11 +954,11 @@ static void lay_emit_sprites(void) {
         float qx = run ? (float)L->x + nshift : cont ? pen + (gap > 1 ? (float)gap : sp) - L->ox : (float)L->x;
         pen = qx + L->ox + L->adv;
         pshift = qx - (float)L->x;
-        s_ll.on = 1; s_ll.y = L->y; s_ll.h = L->h; s_ll.end = L->x + L->w; s_ll.pen = pen;
+        s_ll.on = 1; s_ll.y = L->y; s_ll.h = L->h; s_ll.end = L->x + L->w; s_ll.lx = L->x; s_ll.pen = pen;
         {   /* (the same line goes on: its end moves; else a new line) */
             int k = s_nle ? (s_nle - 1) % 128 : -1;
             if (!(k >= 0 && cont && s_le[k].y == L->y && s_le[k].h == L->h)) k = s_nle++ % 128;
-            s_le[k].y = L->y; s_le[k].h = L->h; s_le[k].end = L->x + L->w; s_le[k].pen = pen; s_le[k].rise = L->rise;
+            s_le[k].y = L->y; s_le[k].h = L->h; s_le[k].end = L->x + L->w; s_le[k].lx = L->x; s_le[k].pen = pen; s_le[k].rise = L->rise;
         }
         g_gpu.area_x0 = L->ax0; g_gpu.area_y0 = L->ay0; g_gpu.area_x1 = L->ax1; g_gpu.area_y1 = L->ay1; g_gpu.semi_mode = L->semi_mode;
         memcpy(s_cur_hd, L->hd, sizeof s_cur_hd);
@@ -1131,6 +1177,9 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     /* (a blank sprite between held glyphs, a space, draws nothing: the line goes on). The held line is
      * drawn first; it leaves s_cur_hd cleared, so this sprite's HD image is kept across it (else a label
      * right after held text, the deploy list's third "LV." plate under its confirm box, drew nothing) */
+    if (s_nlay && textured && !text && ht_blank(tp, lu0, lv0, lu1, lv1) && s_nlblank < (int)(sizeof s_lblank / sizeof s_lblank[0])) {
+        s_lblank[s_nlblank].x = x; s_lblank[s_nlblank].y = y; s_lblank[s_nlblank].clut = clut; s_nlblank++;
+    }
     if (!(s_nlay && textured && !text && ht_blank(tp, lu0, lv0, lu1, lv1))) {
         u32 keep[4]; memcpy(keep, s_cur_hd, sizeof keep);
         lay_emit();
@@ -1368,6 +1417,10 @@ int hw_display_is_wide(void) { return s_last_wide; }
 int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
     if (!ready()) return 0;
     flush();
+    if (s_nle) {   /* (a game at 30 fps shows each frame twice: only frames that laid lines count) */
+        memcpy(s_lold[1], s_lold[0], sizeof s_lold[0]); s_nlold[1] = s_nlold[0];
+        memcpy(s_lold[0], s_le, sizeof s_le); s_nlold[0] = s_nle;
+    }
     s_ll.on = 0; s_nle = 0;
     int was_wide = s_last_wide;
     s_last_wide = 0;

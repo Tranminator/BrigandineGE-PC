@@ -947,6 +947,10 @@ static void lay_emit_sprites(void) {
             if (L->cls == 1 && P && P->cls == 3 && ((gap > 1 && gap <= 6) || sp > 0)) { run = 1; nshift = pen + (gap > 1 ? (float)gap : sp) - L->ox - (float)L->x; }
             /* (a sign the line moved, then its figures: "+30", "+1", set after it at the HD advances) */
             else if (L->cls == 1 && P && P->cls == 0 && gap <= 6 && !nrun && pshift != 0) { run = 1; nshift = pen + (gap > 1 ? (float)gap : 0) - L->ox - (float)L->x; }
+            /* (the number's next figure: where the game's cells overlap - the prologue's font, its '1'
+             * narrow, "215" set 6 then 4 px apart - at the HD advances after the last, else the
+             * HD figures, all one width, stood apart and together: "21 5") */
+            else if (nrun && L->cls == 1 && P && P->cls == 1 && gap < 0) { run = 1; nshift = pen - L->ox - (float)L->x; }
             else if (nrun) run = 1;
         }
         nrun = run;

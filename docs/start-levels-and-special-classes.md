@@ -26,6 +26,7 @@ In a new game, the chosen ruler and that ruler's lieutenant go to level 1, EXP 0
 - **HP / MP:** walk back one level at a time to level 1, taking off the average gain of the base class the game "built" the knight with. Tier 1 class for levels 1–9, tier 2 for 10–19, tier 3 from 20. The knight's own special class is not used, because special classes grow faster and would take off too much.
 - **STR + INT + AGI = 192:** this is Lance's total at level 1, used as the anchor. The 192 is split in the knight's own original STR/INT/AGI proportions. Lyonesse and Kiloph gain a little, because their original totals are below 192.
 - **Rune Power** (bounds the total Cost of the monsters a knight leads): each level takes off the average gain. That gain is 1 plus 7, 6, 5 or 3 depending on the knight type, so 8, 7, 6 or 4 per level.
+- **Class:** a lieutenant with a normal (base) class goes back down the class tree to the tier-1 class of its line, like any level-1 knight, with no stars in that line. Gereint goes from Samurai to Fighter, Guinglain from Knight to Fighter, and Kiloph stays Barbarian (already tier 1; his 2 stars go). As after any class change in the game, an item the new class cannot wear goes back to the kingdom's stock: Gereint's Kotetsu (katana) and Guinglain's Fragnarach (sword), since a Fighter wears great swords, not swords or katanas. Rulers and the special lieutenants (Cador, Iria, Dinadan) keep their special class.
 
 **Class lines used to walk HP/MP back:**
 

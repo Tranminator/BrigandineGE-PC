@@ -21,6 +21,11 @@
  *     leads, ov1 800C44A0 / 800C43DC): each level taken back at its average gain. A level-up adds
  *     0..2 + 7 / 6 / 5 / 3 by the high nibble 1 / 2 / 3 / 4 of +15 (main 800358A4), so 1 + that.
  *     Low results are the game's own design: knights like Esclados or Shred come out as low.
+ *   - Class: a knight of a base class (Gereint, Guinglain, Kiloph) takes the tier-1 class of its line,
+ *     like any knight at level 1 (Samurai and Knight go back to Fighter), and its class line byte
+ *     (+0x18 + line, high nibble its place in the line, low nibble its stars, D_8009B32C) gets that
+ *     class's place and no stars; an item the class may not wear goes to the kingdom's stock, as the
+ *     game does after a class change (ov1 800C8374). Special classes are kept.
  * Later level-ups are the game's own.
  *
  * When: SELECT RULER's Yes / No (state 20) arms it, with a copy of the 12 knights' records as they are
@@ -44,6 +49,11 @@
 #define TITLE_OVL    7u
 #define RULER_STATE  0x800C6B44u   /* SELECT RULER: 10 = choosing, 20 = the Yes / No */
 #define ANCHOR       192           /* Lance's STR + INT + AGI at level 1 */
+#define CLASS_LINE   0x8009B32Cu   /* per base class: high nibble its place in its line, low the line */
+#define N_BASE       36            /* classes 0-35 are the base classes */
+#define ITEMS        0x80081BCCu   /* 20 bytes per item, +4 type */
+#define CLASS_MASK   0x800DA768u   /* ov1: per class, a bit per item type it may wear */
+#define FIGHTER_MASK 0x003A800Au   /* class 0's mask: ov1 is in */
 
 /* the rulers and their lieutenants: knight, its class at the start (a check), and the class line by
  * tier the game built it with */
@@ -56,9 +66,9 @@ static const struct { u8 knight, cls, line[3]; } KNIGHT[] = {
     {  5,  40, {   0,   5,   7 } },  /* Dryst (Mad Monarch): Fighter, Knight, Black Knight (kept so: user's choice) */
     {  6,  42, {   0,   2,   7 } },  /* Cador (Death Knight), Zemeckis's lieutenant: as Zemeckis */
     {  9, 105, {  23,  26,  27 } },  /* Iria (Killer Doll), Dryst's: Scout, Lancer, Valkyrie */
-    { 10,   3, {   0,   3,   4 } },  /* Gereint (Samurai), Lance's */
-    { 12,   1, {   1,   2,   2 } },  /* Kiloph (Barbarian), Lyonesse's */
-    { 13,   5, {   0,   5,   6 } },  /* Guinglain (Knight), Vaynard's */
+    { 10,   3, {   0,   3,   4 } },  /* Gereint (Samurai), Lance's: back to Fighter */
+    { 12,   1, {   1,   2,   2 } },  /* Kiloph (Barbarian), Lyonesse's: stays Barbarian */
+    { 13,   5, {   0,   5,   6 } },  /* Guinglain (Knight), Vaynard's: back to Fighter */
     { 14, 106, {   0,   5,   6 } },  /* Dinadan (Blade Master), Cai's: Fighter, Knight, Paladin */
 };
 #define N_KNIGHT (int)(sizeof KNIGHT / sizeof KNIGHT[0])
@@ -113,6 +123,21 @@ static int rune_gain(u32 r) {
     }
 }
 
+/* as the game after a class change (ov1 800C8374): an item the new class may not wear goes back to the
+ * kingdom's stock (kingdom record +8 + item) */
+static void unequip(u32 r, int cls) {
+    if (rd32(CLASS_MASK) != FIGHTER_MASK) { if (trace()) rt_log("[startlv] class masks not loaded: items kept"); return; }
+    u32 mask = rd32(CLASS_MASK + cls * 4u);
+    for (int s = 0; s < 2; s++) {
+        int it = rd8(r + 0x1C + s);
+        if (it == 0xFF || it >= 148 || (mask >> rd8(ITEMS + it * 20u + 4) & 1)) continue;
+        u32 stock = KINGDOMS + rd8(r + 32) * KINGDOM_SIZE + 8 + it;
+        wr8(r + 0x1C + s, 0xFF);
+        if (rd8(stock) < 99) wr8(stock, (u8)(rd8(stock) + 1));
+        if (trace()) rt_log("[startlv] knight %u: item %d back to the stock", (r - KNIGHTS) / KNIGHT_SIZE, it);
+    }
+}
+
 static void apply(int i) {
     u32 r = rec(i);
     int lv = rd8(r + 5), hp = rd16(r + 8), mp = rd16(r + 10), rp = rd16(r + 16);
@@ -128,6 +153,21 @@ static void apply(int i) {
     wr16(r + 10, (u16)nmp);
     wr16(r + 16, (u16)nrp);
     for (int k = 0; k < 3; k++) wr8(r + 12 + k, (u8)(ns[k] > 200 ? 200 : ns[k]));
+    /* a base-class knight goes back down its class tree: the tier-1 class of its line, as a knight new
+     * at level 1 (its line byte at that class's place, no stars). Special classes stay as they are. */
+    int cls = KNIGHT[i].cls, ncls = cls, line = -1, lb = 0;
+    if (cls < N_BASE) {
+        ncls = KNIGHT[i].line[0];
+        int t = rd8(CLASS_LINE + ncls);
+        line = t & 0x0F;
+        lb = rd8(r + 0x18 + line);
+        wr8(r + 4, (u8)ncls);
+        wr8(r + 0x18 + line, (u8)(t & 0xF0));
+        unequip(r, ncls);
+    }
+    if (trace() && line >= 0)
+        rt_log("[startlv] knight %d: class %d -> %d, line %d byte %02x -> %02x", KNIGHT[i].knight, cls, ncls,
+               line, lb, rd8(r + 0x18 + line));
     if (trace())
         rt_log("[startlv] knight %d (kingdom %d): level %d -> 1, HP %d -> %d, MP %d -> %d, STR/INT/AGI %d/%d/%d -> %d/%d/%d, Rune Power %d -> %d",
                KNIGHT[i].knight, rd8(r + 32), lv, hp, nhp, mp, nmp, st[0], st[1], st[2], ns[0], ns[1], ns[2], rp, nrp);

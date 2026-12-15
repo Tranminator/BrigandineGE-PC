@@ -891,6 +891,12 @@ static void lay_emit_sprites(void) {
     int sx0 = g_gpu.area_x0, sy0 = g_gpu.area_y0, sx1 = g_gpu.area_x1, sy1 = g_gpu.area_y1, ssm = g_gpu.semi_mode;
     float pen = s_ll.pen, nshift = 0, pshift = 0;   /* pshift: how far the last glyph moved off the game's place */
     int nrun = 0;   /* in a number that follows its words: moved with them by nshift */
+    /* each glyph's place, and its run of glyphs laid one after another (a line, or the part of one
+     * after a column's gap) with that run's game ink and HD extent and its line end */
+    static float qxs[1024];
+    static int seg[1024];
+    static struct { int a, b, y, h, gx0, gx1, le, cont0; float hx0, hx1; } sg[1024];
+    int nsg = 0;
     for (int i = 0; i < n; i++) {
         LayG *L = &s_lay[i];
         /* the same line: letters touching (a word), or after a space as wide as the game's (the next
@@ -963,7 +969,34 @@ static void lay_emit_sprites(void) {
             int k = s_nle ? (s_nle - 1) % 128 : -1;
             if (!(k >= 0 && cont && s_le[k].y == L->y && s_le[k].h == L->h)) k = s_nle++ % 128;
             s_le[k].y = L->y; s_le[k].h = L->h; s_le[k].end = L->x + L->w; s_le[k].lx = L->x; s_le[k].pen = pen; s_le[k].rise = L->rise;
+            if (!cont || !nsg) { sg[nsg].a = i; sg[nsg].y = L->y; sg[nsg].h = L->h; sg[nsg].gx0 = L->x + L->gl; sg[nsg].hx0 = qx + L->ox; sg[nsg].cont0 = cont; nsg++; }
+            sg[nsg - 1].b = i + 1; sg[nsg - 1].gx1 = L->x + L->gr + 1; sg[nsg - 1].hx1 = pen; sg[nsg - 1].le = k;
         }
+        qxs[i] = qx; seg[i] = nsg - 1;
+    }
+    /* lines the game centres (the place cards: "Kingdom of Almekia" over "Royal Capital Logres"):
+     * laid from the game's first letter, the HD line, narrower or wider than the game's, stood off
+     * its centre. A line sharing its centre with a line near it, their left edges apart, is centred
+     * where the game's was (left-aligned lines share their left edge, not centred ones; a line with
+     * its shadow under it, a pixel off, is not two lines) */
+    for (int a = 0; a < nsg; a++) {
+        if (sg[a].cont0 || sg[a].b - sg[a].a < 4) continue;
+        int c2 = sg[a].gx0 + sg[a].gx1, centred = 0;
+        for (int b = 0; b < nsg && !centred; b++) {
+            if (b == a || sg[b].cont0 || sg[b].b - sg[b].a < 4 || sg[b].h != sg[a].h || sg[b].y == sg[a].y) continue;
+            int dy = sg[b].y - sg[a].y; if (dy < 0) dy = -dy;
+            int d2 = sg[b].gx0 + sg[b].gx1 - c2, dl = sg[b].gx0 - sg[a].gx0;
+            if (dy <= 4 * sg[a].h && d2 >= -2 && d2 <= 2 && (dl >= 2 || dl <= -2)) centred = 1;
+        }
+        if (!centred) continue;
+        float d = 0.5f * (float)c2 - 0.5f * (sg[a].hx0 + sg[a].hx1);
+        for (int i = sg[a].a; i < sg[a].b; i++) qxs[i] += d;
+        s_le[sg[a].le].pen += d;
+        if (a == nsg - 1) s_ll.pen += d;
+    }
+    for (int i = 0; i < n; i++) {
+        LayG *L = &s_lay[i];
+        float qx = qxs[i];
         g_gpu.area_x0 = L->ax0; g_gpu.area_y0 = L->ay0; g_gpu.area_x1 = L->ax1; g_gpu.area_y1 = L->ay1; g_gpu.semi_mode = L->semi_mode;
         memcpy(s_cur_hd, L->hd, sizeof s_cur_hd);
         begin_prim(L->semi ? L->semi_mode : -1, 1);

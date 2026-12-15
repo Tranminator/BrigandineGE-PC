@@ -342,6 +342,19 @@ int items_star_glyph(u8 cell[12][8]) {
         for (int i = 0; i < 8; i++) cell[r][i] = STAR_ROWS[r][i] == '.' ? 0 : (u8)(STAR_ROWS[r][i] - '0');
     return 1;
 }
+/* hdtext.c: 1 when the star is in the font sheet's cell 0x80 now, with where the cell is (x, y in
+ * halfwords, 2 x 12). A text image is known by the hash of its upload, which had that cell empty: a
+ * state saved with the star in VRAM tells the sheet by that hash with the star taken out. */
+int items_star_in_vram(int *x, int *y) {
+    for (int r = 0; r < 12; r++)
+        for (int i = 0; i < 2; i++) {
+            u16 w = 0;
+            for (int k = 0; k < 4; k++) { char ch = STAR_ROWS[r][i * 4 + k]; w |= (u16)((ch == '.' ? 0 : ch - '0') << (k * 4)); }
+            if (g_vram[(CELL_Y + r) * VRAM_W + CELL_X + i] != w) return 0;
+        }
+    *x = CELL_X; *y = CELL_Y;
+    return 1;
+}
 static const u16 CELL_7F[12][2] = {   /* the sheet's own 0x7F cell: the sheet is there */
     {0, 0}, {0, 0}, {0x1110, 0x0002}, {0x2210, 0x0021}, {0x0221, 0x0021}, {0x2121, 0x0021},
     {0x1221, 0x0022}, {0x2212, 0x0002}, {0x1120, 0x0002}, {0x2200, 0x0002}, {0, 0}, {0, 0},

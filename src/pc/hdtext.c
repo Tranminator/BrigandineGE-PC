@@ -2112,11 +2112,23 @@ void ht_on_copy(int sx, int sy, int dx, int dy, int w, int h) {
 }
 /* VRAM replaced (state load, resync): regions whose texels are still there are kept, and their
  * entries made if this session has not seen them (a state saved with text on screen) */
+/* the hash of a VRAM rect as it was uploaded: the ★ the port draws into the font sheet's empty cell
+ * 0x80 each frame (items.c) is not the game's and is left out (the upload had that cell empty), or a
+ * state saved with it in VRAM would not know the sheet: every word of the 8x12 font drawn as pixels */
+static u64 fnv_uploaded(int x, int y, int w, int h) {
+    int sx, sy;
+    if (!items_star_in_vram(&sx, &sy) || sx < x || sy < y || sx + 2 > x + w || sy + 12 > y + h) return fnv_rect(x, y, w, h);
+    u16 keep[12][2];
+    for (int r = 0; r < 12; r++) for (int i = 0; i < 2; i++) { u16 *p = &g_vram[(sy + r) * VRAM_W + sx + i]; keep[r][i] = *p; *p = 0; }
+    u64 hsh = fnv_rect(x, y, w, h);
+    for (int r = 0; r < 12; r++) for (int i = 0; i < 2; i++) g_vram[(sy + r) * VRAM_W + sx + i] = keep[r][i];
+    return hsh;
+}
 void ht_on_reset(void) {
     s_idx_dirty = 1;
     for (int i = s_nreg - 1; i >= 0; i--) {
         Region *r = &s_reg[i];
-        if (!r->ndmg && fnv_rect(r->x, r->y, r->w, r->h) != r->img) { reg_del(i); continue; }
+        if (!r->ndmg && fnv_uploaded(r->x, r->y, r->w, r->h) != r->img) { reg_del(i); continue; }
         if (!s_on || r->ndmg) continue;
         if (r->u) glyph_add(r->img, r->u, r->x, r->y, r->w, r->h);
         else if (!fontimg_add(r->img, r->x, r->y, r->w, r->h))
@@ -2135,7 +2147,7 @@ void ht_on_reset(void) {
         int known = 0;
         for (int i = 0; i < s_nreg && !known; i++) known = s_reg[i].x == x && s_reg[i].y == y && s_reg[i].w == w && s_reg[i].h == h;
         if (known) continue;
-        u64 img = fnv_rect(x, y, w, h);
+        u64 img = fnv_uploaded(x, y, w, h);
         if (fontimg_add(img, x, y, w, h)) reg_add(x, y, w, h, img, 0);
     }
 }

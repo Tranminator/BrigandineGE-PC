@@ -7,4 +7,5 @@ void items_card_block(u8 *blk, u8 save_xor, u8 save_size);        /* that block,
 void items_card_read(const u8 *blk, u8 save_xor, u8 save_size);   /* a block read (NULL: none) */
 void items_desc(Ctx *c);                /* Brigandine's own effect text in EQUIP (stars.c, string draw) */
 int items_star_name(u32 str);           /* 1 when the string is a new item's name drawn with a gold star (stars.c) */
+int items_star_in_vram(int *x, int *y);  /* the star is in the font sheet's cell 0x80 now (and where: 2 x 12 halfwords) */
 int items_star_glyph(u8 cell[12][8]);   /* the star's 8x12 cell (texel indices) for the font sheet's 0x80 (hdtext.c); 0 = off */

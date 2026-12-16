@@ -707,11 +707,26 @@ static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
     cell_fill(idx, W, h, &r->interior, r->kind, r->fill);
     for (int c = 1; c < 16; c++) r->nfill += r->fill[c] && r->cnt[c];
     /* the fill colour of each row: its commonest fill colour, counted on the pixels with fill either side
-     * (a stroke's edge pixels are the game's smoothing colours; a row with none such: all its pixels, a
-     * row with a single fill pixel, a stroke's tip: the nearest row's, below). Counted on every pixel,
-     * the TURN banner's "2" came out half grey (its diagonal's rows more grey edge than white, and the
-     * rows past 16 took row 15's), the "5" "6" striped grey where a stroke ends. A font shaded row by
-     * row (the blue figures of the ORDER screen) has whole rows of one colour: kept */
+     * (a stroke's edge pixels are the game's smoothing colours). A row with no such pixel: one colour, it
+     * (a font shaded row by row, the ORDER screen's blue figures: thin strokes); mixed colours, the
+     * commonest of the cell's own fill colours (the ones inside a stroke somewhere: the damage figures'
+     * gradient), none or a tie: the nearest row's. Counted on every pixel, the TURN banner's "2" came out
+     * half grey (its diagonal's rows more grey edge than white; and rows past 16 took row 15's), its "7"
+     * a grey band where the bar meets the stem, the "5" "6" striped grey where a stroke ends */
+    int inner[16] = {0};
+    {
+        int nin_all = 0, nfill_all = 0;
+        for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) {
+            int c = IX(j, i);
+            if (!c || !r->fill[c]) continue;
+            nfill_all++;
+            int a = i > 0 ? IX(j, i - 1) : 0, b2 = i < W - 1 ? IX(j, i + 1) : 0;
+            if (a && r->fill[a] && b2 && r->fill[b2]) { inner[c] = 1; nin_all++; }
+        }
+        /* strokes two pixels wide (the damage figures): a pixel inside one here and there says nothing,
+         * every fill colour is the cell's */
+        if (nin_all * 4 < nfill_all) for (int c = 1; c < 16; c++) inner[c] = r->fill[c] != 0;
+    }
     for (int j = 0; j < h && j < ROWC; j++) {
         int rc[16] = {0}, all[16] = {0}, nin = 0, nall = 0, m = 0;
         for (int i = 0; i < W; i++) {
@@ -721,7 +736,20 @@ static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
             int a = i > 0 ? IX(j, i - 1) : 0, b2 = i < W - 1 ? IX(j, i + 1) : 0;
             if (a && r->fill[a] && b2 && r->fill[b2]) { rc[c]++; nin++; }
         }
-        if (!nin) { if (nall < 2) { r->rowc[j] = 0; continue; } memcpy(rc, all, sizeof rc); }
+        if (!nin) {
+            int nc = 0;
+            for (int c = 1; c < 16; c++) nc += all[c] > 0;
+            r->rowc[j] = 0;
+            if (nall < 2) continue;
+            if (nc == 1) { for (int c = 1; c < 16; c++) if (all[c]) r->rowc[j] = c; continue; }
+            int best = 0, tie = 0;
+            for (int c = 1; c < 16; c++) {
+                if (!inner[c] || !all[c]) continue;
+                if (!best || all[c] > all[best]) { best = c; tie = 0; } else if (all[c] == all[best]) tie = 1;
+            }
+            if (best && !tie) r->rowc[j] = best;
+            continue;
+        }
         for (int c = 1; c < 16; c++) if (rc[c] > rc[m] || (rc[c] && rc[c] == rc[m] && c == r->interior)) m = c;   /* (a tie: the fill's own) */
         r->rowc[j] = m;
     }
@@ -1130,6 +1158,32 @@ static int run_measure(const char *text, int len, Run *r) {
  * no letter spills into the neighbouring sprite */
 /* a row of labels in one picture is set in one font: its size, baseline, width and weight (gsy 0: none) */
 typedef struct { float sy, base, w, stroke, slant, dx, red; } LGroup;   /* dx: the text moved right (cell px); red: how far a label may be spaced out to the game's width (its share of it; 0: not) */
+/* a label's own letters: their size and baseline (the HD letters as tall as the game's ink), weight and
+ * slant, and their width against their height (wr, may be NULL). 0 = nothing to measure */
+static int label_size(const GFont *f, const Rules *R, const char *text, int plain, float *sy_, float *base_, float *stroke_, float *slant_, float *wr) {
+    char one[64]; int n = 0;
+    for (const char *c = text; *c && n < 63; c++) if (*c != '|') one[n++] = *c;
+    one[n] = 0;
+    Run r;
+    if (!run_measure(one, n, &r) || r.y1 <= r.y0) return 0;
+    const int *b = R->b;
+    float ink_h = (float)(b[3] - b[1] + 1), sy = ink_h / (r.y1 - r.y0);
+    float base = (float)(b[3] + 1) + r.y0 * sy;
+    float stroke = f->stroke, slant = f->slant;
+    if (stroke > 0 && !plain) {   /* the weight added below, inside the game's ink height too (it grew into the outline rows) */
+        float rr = (stroke - hd_stem(sy, stroke < 1.5f)) * 0.5f;
+        if (rr > 0.5f) rr = 0.5f;
+        if (rr > 0 && ink_h > 4 * rr) { sy = (ink_h - 2 * rr) / (r.y1 - r.y0); base = (float)(b[3] + 1) - rr + r.y0 * sy; }
+    }
+    *sy_ = sy; *base_ = base; *stroke_ = stroke; *slant_ = slant;
+    if (wr) {
+        float ink_w = (float)(b[2] - b[0] + 1) - slant * ink_h;
+        *wr = r.x1 > r.x0 ? ink_w / (r.x1 - r.x0) / sy : 1.0f;
+        if (*wr < 0.6f) *wr = 0.6f;
+        if (*wr > 1.6f) *wr = 1.6f;
+    }
+    return 1;
+}
 static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, int K, u8 *out, int ostride, int plain, const LGroup *G) {
     int save = s_ixs; s_ixs = W;
     Rules R;
@@ -1145,8 +1199,11 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
         p = q + 1;
     }
     /* the parts' ink columns: the np - 1 widest gaps of empty columns inside the ink box */
-    int col[64] = {0}, px0[8], px1[8];
-    for (int i = b[0]; i <= b[2] && i < 64; i++) for (int j = 0; j < h; j++) if (idx[j * W + i] && R.kind[idx[j * W + i]] <= 1) col[i] = 1;
+    /* (a column per texel of the label: 64 were too few, "LEADER|STOCK|PARTY" is 91 wide; the gaps
+     * past 64 were read beyond the array, and "PARTY" stood where the stack's leftovers put it) */
+    int col[256] = {0}, px0[8], px1[8];
+    if (W > 256) return 0;
+    for (int i = b[0]; i <= b[2]; i++) for (int j = 0; j < h; j++) if (idx[j * W + i] && R.kind[idx[j * W + i]] <= 1) col[i] = 1;
     /* where each split should fall: the parts' share of the whole text's advance */
     float adv_all = 0, adv_to[8];
     for (int k = 0; k < np; k++) {
@@ -1157,7 +1214,7 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     for (int k = 0; k < np - 1; k++) {
         int best = -1; float bd = 1e9f;
         float want = b[0] + (adv_all > 0 ? adv_to[k] / adv_all : 0.5f) * (b[2] - b[0] + 1);
-        for (int i = b[0] + 1; i < b[2] && i < 64; i++) if (!col[i] && col[i - 1]) {
+        for (int i = b[0] + 1; i < b[2]; i++) if (!col[i] && col[i - 1]) {
             int e = i; while (e < b[2] && !col[e]) e++;
             int used = 0; for (int c = 0; c < nc; c++) used |= cut[c] == i;
             float d = fabsf((i + e) * 0.5f - want) - (e - i);   /* near where it should be; wider gaps first */
@@ -1177,22 +1234,9 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
     }
     px1[np - 1] = b[2];
     /* one letter height for all parts (the ink box's), each part across its own width */
-    Run all;
-    float uy0 = 1e9f, uy1 = -1e9f;
-    for (int k = 0; k < np; k++) if (run_measure(part[k], plen[k], &all)) {
-        if (all.y0 < uy0) uy0 = all.y0;
-        if (all.y1 > uy1) uy1 = all.y1;
-    }
-    if (uy1 <= uy0) return 0;
-    float ink_h = (float)(b[3] - b[1] + 1), sy = ink_h / (uy1 - uy0);
-    float base = (float)(b[3] + 1) + uy0 * sy;
-    float stroke = f->stroke, slant = f->slant;
+    float ink_h = (float)(b[3] - b[1] + 1), sy, base, stroke, slant;
+    if (!label_size(f, &R, text, plain, &sy, &base, &stroke, &slant, NULL)) return 0;
     if (G && G->sy > 0) { sy = G->sy; base = G->base; stroke = G->stroke; slant = G->slant; }
-    else if (stroke > 0 && !plain) {   /* the weight added below, inside the game's ink height too (it grew into the outline rows) */
-        float r = (stroke - hd_stem(sy, stroke < 1.5f)) * 0.5f;
-        if (r > 0.5f) r = 0.5f;
-        if (r > 0 && ink_h > 4 * r) { sy = (ink_h - 2 * r) / (uy1 - uy0); base = (float)(b[3] + 1) - r + uy0 * sy; }
-    }
     int PW = W * K, PH = h * K, light = !plain && stroke > 0 && stroke < 1.5f, drawn = 0;
     /* drawn on a canvas AP cells bigger each way, measured whole after its weight, then cut to the
      * picture: the label's first and last letters stay inside its outline / shadow (laid over the
@@ -1302,7 +1346,10 @@ static const struct { u64 img; int vx, vy, w, h, part; } LIMGS[] = {
     { 0x2eccb9ce4a32648bull, 512, 217, 64, 19, 1 },   /* "ORGANIZE PHASE" "ATTACK PHASE": italic, 19 px, right+down shadow */
 };
 #define NLIMG ((int)(sizeof LIMGS / sizeof LIMGS[0]))
-static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, im; } LABELS[] = {
+/* size_of: the label set at another's size and weight, on its baseline (the turn banner's figures: at the
+ * size of "TURN", one line; each fitted to its own ink, the game's tall old-style 6 and 8 came out taller
+ * and narrower than the word) */
+static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, im; const char *size_of; } LABELS[] = {
     { "LEADER|STOCK|PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 32, 8 },
     { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
@@ -1318,9 +1365,10 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
                                               * "LV." 2 px right, nearer its figures (the user's eye: it looked off to the left) */
     { "ORGANIZE PHASE", 0, 0, 127, 19, 0, 0, 0, 0, 1 }, { "ATTACK PHASE", 127, 0, 126, 19, 0, 0, 0, 0, 1 },   /* the phase banners */
     { "TURN", 416, 48, 88, 24 },   /* the battle's "TURN n" banner: the word, and its figures (16x24 cells, one per digit) */
-    { "0", 256, 120, 16, 24 }, { "1", 272, 120, 16, 24 }, { "2", 288, 120, 16, 24 }, { "3", 304, 120, 16, 24 },
-    { "4", 320, 120, 16, 24 }, { "5", 336, 120, 16, 24 }, { "6", 352, 120, 16, 24 }, { "7", 368, 120, 16, 24 },
-    { "8", 384, 120, 16, 24 }, { "9", 400, 120, 16, 24 },
+#define TURN_FIG(c, x) { c, x, 120, 16, 24, 0, 0, 0, 0, 0, "TURN" }
+    TURN_FIG("0", 256), TURN_FIG("1", 272), TURN_FIG("2", 288), TURN_FIG("3", 304), TURN_FIG("4", 320),
+    TURN_FIG("5", 336), TURN_FIG("6", 352), TURN_FIG("7", 368), TURN_FIG("8", 384), TURN_FIG("9", 400),
+#undef TURN_FIG
     { "CRITICAL!", 182, 32, 41, 8 },   /* over the unit hit by a critical blow (a blank column either side: its outline
                                         * runs along the picture's four sides, taken for a box it would stay as it is) */
     { "+", 424, 144, 7, 7, 0, -1, -3 },   /* the level-up stat gains' sign: drawn before figures from the font sheet,
@@ -1674,6 +1722,19 @@ static int label_make(Ent *e, u8 *px, int K) {
             if (q->kind != 2 || q->def != LABELS[e->def].row - 1 || !rf || rf->em[0] <= 0) continue;
             G.sy = rf->em[0]; G.base = LABELS[e->def].rowy + rf->base[0]; G.stroke = rf->stroke; G.slant = 0; G.red = 0;
             G.w = rf->wfac > 0 ? rf->wfac : rf->dig_w > 0 ? rf->dig_w / rf->em[0] : 1.0f;
+            break;
+        }
+    if (LABELS[e->def].size_of)   /* at another label's size, weight and width, on its baseline */
+        for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
+            if (q->kind != 3 || strcmp(LABELS[q->def].text, LABELS[e->def].size_of) || !q->f || q->sh != h) continue;
+            u8 *qt = (u8 *)malloc((size_t)q->sw * q->sh), *qb = (u8 *)malloc((size_t)q->sw * q->sh);
+            label_split(q, qt, qb);
+            int save = s_ixs; s_ixs = q->sw;
+            Rules QR; int qok = cell_rules(q->f, qt, q->sw, q->sh, &QR);
+            s_ixs = save;
+            float wr;
+            if (qok && label_size(q->f, &QR, LABELS[q->def].text, LABELS[q->def].plaque, &G.sy, &G.base, &G.stroke, &G.slant, &wr)) { G.w = wr; G.red = 0; }
+            free(qt); free(qb);
             break;
         }
     int ok = label_draw(e->f, txt, W, h, LABELS[e->def].text, K, px, PW, LABELS[e->def].plaque, &G);
@@ -2219,8 +2280,15 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
     int ou = (r->x - bx) * 4, ov = r->y - by;           /* the image's origin in the page, in texels */
     int u0 = umin - ou, v0 = vmin - ov, u1 = umax - ou, v1 = vmax - ov;
     Ent *e = ent_first(r->img);
-    for (; e; e = e->next_same)
-        if (u0 >= e->sx && u1 < e->sx + e->sw && v0 >= e->sy && v1 < e->sy + e->sh) break;
+    for (; e; e = e->next_same) {
+        if (!(u0 >= e->sx && u1 < e->sx + e->sw && v0 >= e->sy && v1 < e->sy + e->sh)) continue;
+        if (e->kind == 2) {   /* a row's blank cells are not its own (the level-up "+" sits in one: its label) */
+            const char *cs = FONT_ROWS[e->def].chars; int cw = FONT_ROWS[e->def].cw, own = 1;
+            for (int c = (u0 - e->sx) / cw; c <= (u1 - e->sx) / cw && own; c++) if (cs[c] == ' ') own = 0;
+            if (!own) continue;
+        }
+        break;
+    }
     if (!e)   /* a label the game draws with a blank column or row more than its ink ("Mov.", "Decide") */
         for (e = ent_first(r->img); e; e = e->next_same) {
             if (e->kind != 3 || u0 > e->sx || v0 > e->sy || u1 < e->sx + e->sw - 1 || v1 < e->sy + e->sh - 1) continue;

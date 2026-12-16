@@ -946,6 +946,9 @@ static void lay_emit_sprites(void) {
          * "by around 18") follows its words, all its figures moved as one (left where the game set
          * it, the HD words being narrower, it stood off them by a wide gap) */
         int fig = L->cls == 1 || (P && P->cls == 1), run = 0;
+        /* (a word after a number the line moved, a space between: "Up To 3 Units" - the sentence goes
+         * on at the HD space, else the word kept the game's place off the HD figure: "3Units") */
+        if (fig && cont && nrun && P && P->cls == 1 && L->cls == 3 && ((gap > 1 && gap <= 6) || sp > 0)) fig = 0;
         if (fig && cont) {
             /* (a letter, a space, a figure: "around 18", "Lv 27"; not a column of figures a wider gap
              * off its label, "HP   676", "Exp.   11620", nor what follows a figure, "676/676", "4- 6") */
@@ -968,7 +971,7 @@ static void lay_emit_sprites(void) {
             int k = s_nle ? (s_nle - 1) % 128 : -1;
             if (!(k >= 0 && cont && s_le[k].y == L->y && s_le[k].h == L->h)) k = s_nle++ % 128;
             s_le[k].y = L->y; s_le[k].h = L->h; s_le[k].end = L->x + L->w; s_le[k].lx = L->x; s_le[k].pen = pen; s_le[k].rise = L->rise;
-            if (!cont || !nsg) { sg[nsg].a = i; sg[nsg].y = L->y; sg[nsg].h = L->h; sg[nsg].gx0 = L->x + L->gl; sg[nsg].hx0 = qx + L->ox; sg[nsg].cont0 = cont; nsg++; }
+            if (!(cont || run) || !nsg) { sg[nsg].a = i; sg[nsg].y = L->y; sg[nsg].h = L->h; sg[nsg].gx0 = L->x + L->gl; sg[nsg].hx0 = qx + L->ox; sg[nsg].cont0 = cont; nsg++; }
             sg[nsg - 1].b = i + 1; sg[nsg - 1].gx1 = L->x + L->gr + 1; sg[nsg - 1].hx1 = pen; sg[nsg - 1].le = k;
         }
         qxs[i] = qx; seg[i] = nsg - 1;
@@ -980,15 +983,17 @@ static void lay_emit_sprites(void) {
      * its shadow under it, a pixel off, is not two lines) */
     for (int a = 0; a < nsg; a++) {
         if (sg[a].cont0 || sg[a].b - sg[a].a < 4) continue;
-        int c2 = sg[a].gx0 + sg[a].gx1, centred = 0;
+        int c2 = sg[a].gx0 + sg[a].gx1, centred = 0, cb = 0;
         for (int b = 0; b < nsg && !centred; b++) {
             if (b == a || sg[b].cont0 || sg[b].b - sg[b].a < 4 || sg[b].h != sg[a].h || sg[b].y == sg[a].y) continue;
             int dy = sg[b].y - sg[a].y; if (dy < 0) dy = -dy;
             int d2 = sg[b].gx0 + sg[b].gx1 - c2, dl = sg[b].gx0 - sg[a].gx0;
-            if (dy <= 4 * sg[a].h && d2 >= -2 && d2 <= 2 && (dl >= 2 || dl <= -2)) centred = 1;
+            if (dy <= 4 * sg[a].h && d2 >= -2 && d2 <= 2 && (dl >= 2 || dl <= -2)) { centred = 1; cb = c2 + d2; }
         }
         if (!centred) continue;
-        float d = 0.5f * (float)c2 - 0.5f * (sg[a].hx0 + sg[a].hx1);
+        /* (on the pair's one centre: the game's lines, centred by their advances, have their ink a pixel
+         * apart - the space after a '!' wider than after a ')' - the HD lines stood off by it) */
+        float d = 0.25f * (float)(c2 + cb) - 0.5f * (sg[a].hx0 + sg[a].hx1);
         for (int i = sg[a].a; i < sg[a].b; i++) qxs[i] += d;
         s_le[sg[a].le].pen += d;
         if (a == nsg - 1) s_ll.pen += d;

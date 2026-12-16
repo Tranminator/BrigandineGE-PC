@@ -25,6 +25,7 @@
 #include "stars.h"
 #include "timelimit.h"
 #include "items.h"
+#include "layout.h"
 #include "rt.h"
 #include <stdlib.h>
 #include <string.h>
@@ -384,6 +385,7 @@ int hook_f_main_##A(Ctx *c) { \
     static int inside; \
     if (inside) return 0; \
     items_desc(c); \
+    if (0x##A##u == 0x80020754u) layout_string_draw(c); \
     text_trace(c, #A); \
     u32 a0 = c->r[4]; \
     if (stars_on()) name_draw(c); \

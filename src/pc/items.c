@@ -92,9 +92,9 @@
  * the patch (8006F8B8) makes an ASCII byte c the code 0x88 << 8 | c + 0x7F of the game's 11x11 font,
  * its width from the byte table 0x8006F7E8 + c. 0x80 there is an empty glyph of width 0; the font's
  * own star is Shift-JIS 0x819A (11 px). A 0x80 drawn there is built from that pair (hdtext.c, its
- * hook of 8001D428: items_talk_char), at 13 px (the 11-px star, a gap after it). */
+ * hook of 8001D428: items_talk_char), at 12 px, its cell (more would draw past the cell). */
 #define TALK_WIDTHS  0x8006F7E8u
-#define TALK_STAR_W  13
+#define TALK_STAR_W  12
 #define TALK_STAR    0x8000B4F0u                    /* 2 bytes of low RAM: 81 9A */
 
 #define KNIGHTS      0x800973B0u                   /* the knight table: 114 x 40 bytes */
@@ -544,6 +544,8 @@ int hook_f_ov1_800C8FC4(Ctx *c) {
 #define QUEST_ITEM   0x800A667Cu
 #define SCRIPT_PTR   0x800A6A10u
 #define QUEST_COPY   0x8000B500u                    /* 96 bytes of low RAM for the copy */
+#define SCRIPT_BASE  0x800A6A80u                    /* the file's base (text offsets from it) */
+#define LAST_TEXT    0x632Bu                        /* quest 47's last text (its script: 14 0B ... 01 FF 2B 63) */
 void f_main_800320BC(Ctx *c);
 int hook_f_main_800320BC(Ctx *c) {
     static int inside;
@@ -570,6 +572,21 @@ int hook_f_main_800320BC(Ctx *c) {
         if (same) at = i;
     }
     if (at < 0) { rt_log("[items] Stone Face 2: script not as known, %s in the stock without its line", REBIRTH_NAME); return 1; }
+    /* the story's last text (pages split by 02): "... Is this a cruel joke?" 02 "<knight> tries to remove
+     * the item / again and again with the same outcome." 02 "Disappointed, <knight> gives up and / heads
+     * home." The knight now gets the item: its second page says so, the third goes (the file is loaded
+     * again for each quest; the new page is shorter than the two it takes the place of) */
+    static const char OLD[] = "\x02\xF6 tries to remove the item\xF0" "again and again with the same outcome.\x02";
+    static const char NEW[] = "\x02\xF6 tries again and again,\xF0" "and at last pulls the item free!";
+    u32 t = rd32(SCRIPT_BASE) + LAST_TEXT;
+    int k2 = -1;
+    for (int i = 0; i < 80 && k2 < 0; i++) {
+        int same = 1;
+        for (unsigned j = 0; j < sizeof OLD - 1 && same; j++) same = rd8(t + i + j) == (u8)OLD[j];
+        if (same) k2 = i;
+    }
+    if (k2 >= 0) for (unsigned j = 0; j < sizeof NEW; j++) wr8(t + k2 + j, (u8)NEW[j]);   /* (with its 0) */
+    else rt_log("[items] Stone Face 2: its last text not as known, kept");
     u32 d = QUEST_COPY;
     for (int i = 0; i < at + 3; i++) wr8(d++, rd8(s + i));
     for (unsigned j = 0; j < sizeof LINE; j++) wr8(d++, LINE[j]);

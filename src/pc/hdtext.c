@@ -656,7 +656,8 @@ static float hd_stem(float em, int light) {
  * (one palette index per pixel, row stride ostride), with its font's size, baseline and colour rules.
  * 0 = not done (out untouched). */
 /* how a cell's colours are drawn around a smooth letter: its font's rules, narrowed to this cell */
-typedef struct { int interior, kind[16], kdx[16], kdy[16], cnt[16], fill[16], rowc[16], nfill, b[4]; } Rules;
+#define ROWC 32   /* rows of a cell with their own fill colour (cells are up to 24 high) */
+typedef struct { int interior, kind[16], kdx[16], kdy[16], cnt[16], fill[16], rowc[ROWC], nfill, b[4]; } Rules;
 static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
     memset(r, 0, sizeof *r);
     for (int j = 0; j < h; j++) for (int i = 0; i < W; i++) if (IX(j, i)) r->cnt[IX(j, i)]++;
@@ -705,16 +706,29 @@ static int cell_rules(GFont *f, const u8 *idx, int W, int h, Rules *r) {
         if (r->kind[c] == 1 && r->cnt[c] && r->cnt[c] * 3 < r->cnt[r->interior]) r->kind[c] = 0;
     cell_fill(idx, W, h, &r->interior, r->kind, r->fill);
     for (int c = 1; c < 16; c++) r->nfill += r->fill[c] && r->cnt[c];
-    for (int j = 0; j < h && j < 16; j++) {   /* the fill colour of each row: its commonest fill colour */
-        int rc[16] = {0}, m = 0;
-        for (int i = 0; i < W; i++) { int c = IX(j, i); if (c && r->fill[c]) rc[c]++; }
+    /* the fill colour of each row: its commonest fill colour, counted on the pixels with fill either side
+     * (a stroke's edge pixels are the game's smoothing colours; a row with none such: all its pixels, a
+     * row with a single fill pixel, a stroke's tip: the nearest row's, below). Counted on every pixel,
+     * the TURN banner's "2" came out half grey (its diagonal's rows more grey edge than white, and the
+     * rows past 16 took row 15's), the "5" "6" striped grey where a stroke ends. A font shaded row by
+     * row (the blue figures of the ORDER screen) has whole rows of one colour: kept */
+    for (int j = 0; j < h && j < ROWC; j++) {
+        int rc[16] = {0}, all[16] = {0}, nin = 0, nall = 0, m = 0;
+        for (int i = 0; i < W; i++) {
+            int c = IX(j, i);
+            if (!c || !r->fill[c]) continue;
+            all[c]++; nall++;
+            int a = i > 0 ? IX(j, i - 1) : 0, b2 = i < W - 1 ? IX(j, i + 1) : 0;
+            if (a && r->fill[a] && b2 && r->fill[b2]) { rc[c]++; nin++; }
+        }
+        if (!nin) { if (nall < 2) { r->rowc[j] = 0; continue; } memcpy(rc, all, sizeof rc); }
         for (int c = 1; c < 16; c++) if (rc[c] > rc[m] || (rc[c] && rc[c] == rc[m] && c == r->interior)) m = c;   /* (a tie: the fill's own) */
         r->rowc[j] = m;
     }
-    for (int j = 0; j < h && j < 16; j++) if (!r->rowc[j]) {   /* rows without any: the nearest row's */
+    for (int j = 0; j < h && j < ROWC; j++) if (!r->rowc[j]) {   /* rows without any: the nearest row's */
         for (int d = 1; d < h && !r->rowc[j]; d++) {
             if (j - d >= 0 && r->rowc[j - d]) r->rowc[j] = r->rowc[j - d];
-            else if (j + d < h && j + d < 16 && r->rowc[j + d]) r->rowc[j] = r->rowc[j + d];
+            else if (j + d < h && j + d < ROWC && r->rowc[j + d]) r->rowc[j] = r->rowc[j + d];
         }
         if (!r->rowc[j]) r->rowc[j] = r->interior;
     }
@@ -829,7 +843,7 @@ static void cell_paint(const Rules *r, const u8 *cov, int PW, int PH, int K, u8 
     for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
         int v = 0;
         if (G(X, Y)) {
-            v = r->nfill > 1 ? r->rowc[(Y / K) < 16 ? Y / K : 15] : r->interior;
+            v = r->nfill > 1 ? r->rowc[(Y / K) < ROWC ? Y / K : ROWC - 1] : r->interior;
             /* lit / dark sides: half a native pixel (the smooth strokes are thinner than the cell's 2-pixel ones) */
             for (int i = 0; i < kn[1]; i++) { int c = kc[1][i]; if (!G(X - r->kdx[c] * K / 2, Y - r->kdy[c] * K / 2)) { v = c; break; } }
         } else {
@@ -1267,7 +1281,8 @@ static const struct { u64 img; int w, h, cw, ch, cols, rows, first, vx, vy; } FO
 /* rows of characters inside a picture sheet (UI art with a small font in a corner): each character
  * is drawn as its own sprite, so a sprite inside the row is drawn from the row redrawn */
 static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx, vy; } FONT_ROWS[] = {
-    { 0xfea4ed34494f51c2ull, 128, 256, 256, 144, 8, 8, "0123456789ABCDEF/", 896, 0 },   /* STAY.BIN UI: battle panel numbers */
+    { 0xfea4ed34494f51c2ull, 128, 256, 256, 144, 8, 8, "0123456789ABCDEF/          ?", 896, 0 },   /* STAY.BIN UI: battle panel numbers,
+                                                     * and the "?" of "???" (HP / MP over 999); the cells between are symbols (blank: kept) */
     { 0xfea4ed34494f51c2ull, 128, 256, 256, 177, 8, 6, "0123456789", 896, 0 },          /* STAY.BIN UI: the level's small figures (5x6) */
     { 0xfea4ed34494f51c2ull, 128, 256, 256, 186, 8, 13, "0123456789", 896, 0 },         /* STAY.BIN UI: the battle's damage / healing figures
                                                                                          * (italic, shaded; drawn in a red or other palette) */
@@ -1350,7 +1365,7 @@ static void ent_learn(Ent *e) {
         for (int k = 0; k < n; k++) {
             int cx, cy; unsigned u;
             cell_pos(e, k, &cx, &cy, &u);
-            if (cx + cw > e->sw || cy + ch > e->sh) continue;
+            if (cx + cw > e->sw || cy + ch > e->sh || u == ' ' || u == '?') continue;   /* (a row's blank: a symbol not of its font) */
             cell_of(e, cx, cy, cw, ch, idx);
             if (pass == 0) font_learn_colours(e->f, idx, cw, ch);
             else font_learn_metrics(e->f, idx, cw, ch, u);
@@ -1837,9 +1852,13 @@ static int ent_make(Ent *e) {
          * height; measured again: the width from its widest figure, the baseline moved in as one */
         memset(&s_fit, 0, sizeof s_fit);
         s_fit.on = 1; s_fit.sx = s_fit.sy = 1;
+        /* measured on the row's own figures only: symbols set after a blank (the "?" of "???") are
+         * drawn at the figures' size (the HD "?", wider, made every figure of the row smaller) */
+        int nfit = n;
+        { const char *sp = e->kind == 2 ? strchr(FONT_ROWS[e->def].chars, ' ') : NULL; if (sp) nfit = (int)(sp - FONT_ROWS[e->def].chars); }
         for (int step = 0; step < 12; step++) {
             int Y0 = 1 << 30, Y1 = -1, pT = 0, pB = 0; float sx = 1;
-            for (int k = 0; k < n; k++) {
+            for (int k = 0; k < nfit; k++) {
                 int cx, cy; unsigned u;
                 cell_pos(e, k, &cx, &cy, &u);
                 if (cx + cw > e->sw || cy + ch > e->sh || u <= ' ') continue;

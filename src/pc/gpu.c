@@ -263,8 +263,11 @@ static void draw_tri(Vtx a, Vtx b, Vtx c, int gouraud, int textured, int raw, in
             }
             u16 px;
             if (textured) {
-                int u = (a.u * w0 + b.u * w1 + c.u * w2) / area;
-                int v = (a.v * w0 + b.v * w1 + c.v * w2) / area;
+                /* the PS1 interpolates UV with a half-texel bias (rounds to the nearest texel): a
+                 * mirrored 41-px quad over 40 texels (a Roc's wing frame) must not reach the
+                 * neighbouring frame's outline column at its last pixel */
+                int u = (2 * (a.u * w0 + b.u * w1 + c.u * w2) + area) / (2 * area);
+                int v = (2 * (a.v * w0 + b.v * w1 + c.v * w2) + area) / (2 * area);
                 px = texel(u, v, tp, clut);
                 if (px == 0) continue;
                 if (!raw) px = g_gpu.dither ? modulate_dither(px, r, g, bl, x, y) : modulate(px, r, g, bl);

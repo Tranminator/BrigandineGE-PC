@@ -176,7 +176,8 @@ static void glyph_from_code(Ctx *c) { (void)c; s_pending = kanji_sjis_unicode(s_
 void hook_f_main_80020A74(Ctx *c) { s_last_sjis = c->r[4] & 0xFFFF; }
 void hook_f_main_8001D004(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D004; }
 void hook_f_main_8001D23C(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D23C; }
-void hook_f_main_8001D428(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D428; }
+void items_talk_char(Ctx *c);   /* items.c: the new items' star in the story font */
+void hook_f_main_8001D428(Ctx *c) { items_talk_char(c); glyph_from_ptr(c); s_pending_fn = f_main_8001D428; }
 void hook_f_main_8001D6E8(Ctx *c) { glyph_from_ptr(c); s_pending_fn = f_main_8001D6E8; }
 void hook_f_main_8001DAA4(Ctx *c) { glyph_from_code(c); s_pending_fn = f_main_8001DAA4; }
 void hook_f_main_8001DC78(Ctx *c) { glyph_from_code(c); s_pending_fn = f_main_8001DC78; }

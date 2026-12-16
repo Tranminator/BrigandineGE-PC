@@ -88,7 +88,16 @@
 #define CELL_X       (SHEET_X + 248 / 4)            /* cell 0x80: row 3 (v 24), u 248: 2 halfwords */
 #define CELL_Y       (SHEET_Y + 24)
 
-#define KNIGHTS      0x800973B0u                    /* the knight table: 114 x 40 bytes */
+/* the story / message text (quests, events: main 80033F68, each letter by 8001D428) is another font:
+ * the patch (8006F8B8) makes an ASCII byte c the code 0x88 << 8 | c + 0x7F of the game's 11x11 font,
+ * its width from the byte table 0x8006F7E8 + c. 0x80 there is an empty glyph of width 0; the font's
+ * own star is Shift-JIS 0x819A (11 px). A 0x80 drawn there is built from that pair (hdtext.c, its
+ * hook of 8001D428: items_talk_char), at 13 px (the 11-px star, a gap after it). */
+#define TALK_WIDTHS  0x8006F7E8u
+#define TALK_STAR_W  13
+#define TALK_STAR    0x8000B4F0u                    /* 2 bytes of low RAM: 81 9A */
+
+#define KNIGHTS      0x800973B0u                   /* the knight table: 114 x 40 bytes */
 #define KNIGHT_COUNT 114
 #define KNIGHT_SIZE  40
 #define WEAPON       28                             /* item slots in a knight record */
@@ -261,6 +270,8 @@ void items_vblank(void) {
     if (on || g_settings.rebirth_elixir) {
         star_cell();
         if (rd8(WIDTHS + STAR_CHAR) != STAR_WIDTH) wr8(WIDTHS + STAR_CHAR, STAR_WIDTH);   /* (main EXE code there: never run from RAM) */
+        if (rd8(TALK_WIDTHS + STAR_CHAR) != TALK_STAR_W) wr8(TALK_WIDTHS + STAR_CHAR, TALK_STAR_W);
+        if (rd16(TALK_STAR) != 0x9A81) wr16(TALK_STAR, 0x9A81);
     }
     ruler_gear();
     static int nowhere;                             /* frames with the armor nowhere */
@@ -373,6 +384,13 @@ void items_desc(Ctx *c) {
 /* stars.c: a string led by the star character (Brigandine's name, wherever the game has it): its
  * first sprite is tinted gold */
 int items_star_name(u32 str) { return rd8(str) == STAR_CHAR; }
+
+/* hdtext.c, before the story font's glyph builder 8001D428 (a0 = the letter): the star there is the
+ * font's Shift-JIS star (TALK_WIDTHS above) */
+void items_talk_char(Ctx *c) {
+    if (rd8(c->r[4]) == STAR_CHAR && rd16(TALK_STAR) == 0x9A81 &&
+        (g_settings.golden_brigandine || g_settings.rebirth_elixir)) c->r[4] = TALK_STAR;
+}
 
 /* the star into the font sheet's cell 0x80, each frame (the sheet is uploaded again with STAY.BIN):
  * only when the cell before it (0x7F) is the sheet's own, and the cell is not already the star */
@@ -505,5 +523,73 @@ int hook_f_ov1_800C8FC4(Ctx *c) {
     rebirth_used(stock);
     f_ov1_800CA7E8(c);                              /* the ITEM list again, with the count (the game does it for ids 0..11) */
     c->r[29] = sp; c->r[31] = ra;
+    return 1;
+}
+
+/* Where Rebirth Elixir is found: the quest "The Stone Face 2" (quest 47 of 53, its name in the game's
+ * Recollection list) gives nothing in the game: the knight finds an item in a stone face's mouth, the
+ * mouth snaps shut, the knight lets go and goes home. While the item is ticked it gives one Rebirth
+ * Elixir, and its story ends with the line the item quests end with ("<knight> takes the <item>!").
+ * "The Stone Face 1" (quest 46: one of the stat items 0..6) is not touched.
+ * The game: ov1 800C0C00 works out a quest (s3 = quest, s1 = the kingdom, s6 = a player's kingdom):
+ * its effect by the table jtbl_800B6D2C (quest 47: none), an item it gives in D_800A667C (and the
+ * kingdom's stock, ov1 800C2734), then for a player loads ETC/QUEST.BIN to 0x801BC000 and shows the
+ * quest's script: main 800320BC(quest) -> 80032004(quest, base): script = base + the u16 table at base,
+ * text offsets from base (D_800A6A80), the script pointer D_800A6A10. A script's item line, as quest
+ * 46's: 14 1B 01 FF <0x0BE1: "\xF0\xF6 takes the \xF7!" (F6 the knight, F7 the item D_800A667C)> 06,
+ * after its 18 00 06. Here, when that call is for quest 47: the Elixir goes into the stock, D_800A667C
+ * names it, and the script runs from a copy (QUEST_COPY) with that line put in. */
+#define QUEST_FROM   0x800C23C0u                    /* return address of the quest's call of main 800320BC */
+#define STONE_FACE_2 47
+#define QUEST_ITEM   0x800A667Cu
+#define SCRIPT_PTR   0x800A6A10u
+#define QUEST_COPY   0x8000B500u                    /* 96 bytes of low RAM for the copy */
+void f_main_800320BC(Ctx *c);
+int hook_f_main_800320BC(Ctx *c) {
+    static int inside;
+    if (inside) return 0;
+    if (c->r[31] != QUEST_FROM || c->r[4] != STONE_FACE_2 || !g_settings.rebirth_elixir ||
+        rd32(TABLE + REBIRTH_ID * ITEM_SIZE) != REBIRTH_NAMES)
+        return 0;
+    int k = (int)c->r[17];                          /* s1: the kingdom */
+    if (k < 0 || k >= 6) return 0;
+    u32 st = stock_of(REBIRTH_ID, k);
+    if (rd8(st) < 99) wr8(st, (u8)(rd8(st) + 1));
+    wr32(QUEST_ITEM, REBIRTH_ID);
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_main_800320BC(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    /* the script, with the item line after its 18 00 06 */
+    static const u8 END[] = { 0x18, 0x00, 0x06, 0x06, 0x0C, 0x15, 0x19 };
+    static const u8 LINE[] = { 0x14, 0x1B, 0x01, 0xFF, 0xE1, 0x0B, 0x06 };
+    u32 s = rd32(SCRIPT_PTR);
+    int at = -1;
+    for (int i = 0; i < 64 && at < 0; i++) {
+        int same = 1;
+        for (unsigned j = 0; j < sizeof END && same; j++) same = rd8(s + i + j) == END[j];
+        if (same) at = i;
+    }
+    if (at < 0) { rt_log("[items] Stone Face 2: script not as known, %s in the stock without its line", REBIRTH_NAME); return 1; }
+    u32 d = QUEST_COPY;
+    for (int i = 0; i < at + 3; i++) wr8(d++, rd8(s + i));
+    for (unsigned j = 0; j < sizeof LINE; j++) wr8(d++, LINE[j]);
+    for (int i = at + 3; i < at + (int)sizeof END + 2; i++) wr8(d++, rd8(s + i));   /* through 19 00 00 */
+    wr32(SCRIPT_PTR, QUEST_COPY);
+    if (trace()) rt_log("[items] Stone Face 2: %s to kingdom %d (stock %u), its line in the story", REBIRTH_NAME, k, rd8(st));
+    return 1;
+}
+
+/* debug: BRIG_QUEST_FORCE=<0..52> makes every quest that one (ov1 800C2774 picks a quest by the weights
+ * D_800D9F24, 53 bytes, some cut by story flags) */
+void f_ov1_800C2774(Ctx *c);
+int hook_f_ov1_800C2774(Ctx *c) {
+    static int inside, force = -2;
+    if (force == -2) { const char *e = getenv("BRIG_QUEST_FORCE"); force = e && *e ? atoi(e) : -1; }
+    if (inside || force < 0 || force > 52) return 0;
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_ov1_800C2774(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    rt_log("[items] quest %u -> %d (BRIG_QUEST_FORCE)", c->r[2], force);
+    c->r[2] = (u32)force;
     return 1;
 }

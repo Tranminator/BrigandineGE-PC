@@ -2289,10 +2289,11 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
         }
         break;
     }
-    if (!e)   /* a label the game draws with a blank column or row more than its ink ("Mov.", "Decide") */
+    if (!e)   /* a label, or a part of one, the game draws with a blank column or row more than its ink ("Mov.",
+               * "Decide"; "PARTY" of "LEADER|STOCK|PARTY", the ORDER screen's stock view: a column past it) */
         for (e = ent_first(r->img); e; e = e->next_same) {
-            if (e->kind != 3 || u0 > e->sx || v0 > e->sy || u1 < e->sx + e->sw - 1 || v1 < e->sy + e->sh - 1) continue;
-            if (u1 - u0 + 1 > e->sw + 4 || v1 - v0 + 1 > e->sh + 4) continue;
+            if (e->kind != 3 || u1 < e->sx || v1 < e->sy || u0 > e->sx + e->sw - 1 || v0 > e->sy + e->sh - 1) continue;
+            if (u0 < e->sx - 4 || v0 < e->sy - 4 || u1 > e->sx + e->sw - 1 + 4 || v1 > e->sy + e->sh - 1 + 4) continue;
             int blank = 1;
             for (int v = vmin; v <= vmax && blank; v++) for (int u = umin; u <= umax; u++) {
                 int lu = u - ou, lv = v - ov;

@@ -1,6 +1,6 @@
 /* New items: the game's item table moved to free RAM with room after its 148 items, and the new ones
- * (a gold star before their names: STAR_CHAR below): Brigandine (id 148), a heavy armor nobody wears at
- * first, and Rebirth Elixir (id 149), used from the ITEM menu: a knight's level -1, its stats kept (see
+ * (a gold star before their names: STAR_CHAR below): Brigandine (id 148), an armor nobody wears at
+ * first (heavy armor, or a robe in Leonia and Esgares: golden_kind below), and Rebirth Elixir (id 149), used from the ITEM menu: a knight's level -1, its stats kept (see
  * rebirth_used at the end). Each has its own F2 > System box, off by default.
  *
  * The game: the item table is main EXE data at 0x80081BCC, 148 items x 20 bytes:
@@ -264,6 +264,28 @@ static void ruler_gear(void) {
     }
 }
 
+/* Heavy armor or robe: the armor takes the kind its holder's ruler wears - a robe in Leonia (Lyonesse,
+ * Queen: a Saint's gear) and Esgares (Cai, Runeweaver: a Rune Caster's), heavy armor in the other four
+ * (user, 2026-12-17). The holder: the kingdom of the knight who wears it (the owner of his castle,
+ * knight +36; castle +9), else the kingdom with it in stock; neither (the EQUIP screen holding it in its
+ * own copy): as it was. Kingdoms (the ruler blocks, in the game's order): 0 New Almekia (Lance),
+ * 1 Caerleon (Vaynard), 2 Leonia (Lyonesse), 3 Esgares (Cai), 4 Iscalio (Dryst), 5 Norgard (Zemeckis) */
+#define CASTLES      0x80096760u
+#define CASTLE_SIZE  28
+#define CASTLE_COUNT 41
+#define CASTLE_OWNER 9
+#define HEAVY        0x0F
+#define ROBE         0x10
+static int robe_kingdom(int r) { return r == 2 || r == 3; }
+static void golden_kind(int holder) {
+    if (holder < 0 || holder >= 6) return;
+    u32 t = TABLE + GOLDEN_ID * ITEM_SIZE + 4;
+    u8 want = robe_kingdom(holder) ? ROBE : HEAVY;
+    if (rd8(t) == want) return;
+    wr8(t, want);
+    if (trace()) rt_log("[items] %s now a %s (kingdom %d)", GOLDEN_NAME, want == ROBE ? "robe" : "heavy armor", holder);
+}
+
 static void star_cell(void);
 void items_vblank(void) {
     int on = g_settings.golden_brigandine;
@@ -277,21 +299,27 @@ void items_vblank(void) {
     static int nowhere;                             /* frames with the armor nowhere */
     if (!cheat_in_game()) { nowhere = 0; return; }
     table_ready();
-    int worn = 0, stocked = 0;
+    int worn = 0, stocked = 0, holder = -1;
     for (int i = 0; i < KNIGHT_COUNT; i++) {
         u32 k = KNIGHTS + (u32)i * KNIGHT_SIZE;
         if (rd8(k + WEAPON) == GOLDEN_ID) wr8(k + WEAPON, EMPTY);       /* (never a weapon) */
         if (rd8(k + ARMOR) != GOLDEN_ID) continue;
-        if (on) { worn++; continue; }
+        if (on) {
+            u8 c = rd8(k + 36);
+            if (holder < 0 && c < CASTLE_COUNT) holder = rd8(CASTLES + c * CASTLE_SIZE + CASTLE_OWNER);
+            worn++; continue;
+        }
         wr8(k + ARMOR, EMPTY);
         if (trace()) rt_log("[items] %s taken off %s (unticked)", GOLDEN_NAME, knight_name(k));
     }
     for (int r = 0; r < 6; r++) {
         if (!on && rd8(STOCK + r)) wr8(STOCK + r, 0);
         stocked += rd8(STOCK + r);
+        if (holder < 0 && on && rd8(STOCK + r)) holder = r;
         if (!g_settings.rebirth_elixir && rd8(stock_of(REBIRTH_ID, r))) wr8(stock_of(REBIRTH_ID, r), 0);   /* unticked: out of every stock */
     }
     if (!on) { nowhere = 0; return; }
+    golden_kind(holder);
     if (rd8(EQUIP_UNIT + 36) == GOLDEN_ID || rd8(EQUIP_UNIT + 37) == GOLDEN_ID) worn++;
     u32 k = wearer();                               /* (tests only) */
     if (!k || worn || stocked) { nowhere = 0; return; }

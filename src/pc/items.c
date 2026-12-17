@@ -666,14 +666,29 @@ int hook_f_main_800320BC(Ctx *c) {
 /* debug: BRIG_QUEST_FORCE=<0..52> makes every quest that one (ov1 800C2774 picks a quest by the weights
  * D_800D9F24, 53 bytes, some cut by story flags) */
 void f_ov1_800C2774(Ctx *c);
+/* (and a computer's knight on quest 47 gets the Elixir too: the game works out a computer's quest the
+ * same way - its effect, its item into the stock - but shows no story (ov1 800C0C00: s6 = a player's,
+ * else straight to its end), so the Elixir given with the story above never came. The quest is picked
+ * here, called from 800C1D28 with s1 = the kingdom, s6 = a player's (user, 2026-12-18: the computer
+ * does quests and gets their items too)) */
+#define PICK_FROM    0x800C1D30u                    /* return address of the resolver's call of 800C2774 */
 int hook_f_ov1_800C2774(Ctx *c) {
     static int inside, force = -2;
     if (force == -2) { const char *e = getenv("BRIG_QUEST_FORCE"); force = e && *e ? atoi(e) : -1; }
-    if (inside || force < 0 || force > 52) return 0;
+    if (inside) return 0;
     u32 sp = c->r[29], ra = c->r[31];
     inside = 1; f_ov1_800C2774(c); inside = 0;
     c->r[29] = sp; c->r[31] = ra;
-    rt_log("[items] quest %u -> %d (BRIG_QUEST_FORCE)", c->r[2], force);
-    c->r[2] = (u32)force;
+    if (force >= 0 && force <= 52) {
+        rt_log("[items] quest %u -> %d (BRIG_QUEST_FORCE)", c->r[2], force);
+        c->r[2] = (u32)force;
+    }
+    int k = (int)c->r[17], player = c->r[22] != 0;
+    if (ra == PICK_FROM && c->r[2] == STONE_FACE_2 && !player && k >= 0 && k < 6 && g_settings.rebirth_elixir &&
+        rd32(TABLE + REBIRTH_ID * ITEM_SIZE) == REBIRTH_NAMES) {
+        u32 st = stock_of(REBIRTH_ID, k);
+        if (rd8(st) < 99) wr8(st, (u8)(rd8(st) + 1));
+        if (trace()) rt_log("[items] quest 47 by kingdom %d (computer): %s into its stock (%u)", k, REBIRTH_NAME, rd8(st));
+    }
     return 1;
 }

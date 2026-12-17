@@ -1012,6 +1012,10 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
     if (u == 0x2605 && em > 0) {
         /* the star in front of a starred monster's name (stars.c): as tall as the capitals and centred
          * on them, as a mark beside a name sits (the HD font's own star is small and on the baseline) */
+        /* (on the Latin font's line, the capitals' it stands by: the star is the fallback font's - the
+         * Latin font has none - whose size and baseline, learnt from the game's small star, put the HD
+         * star two thirds of the capitals' height, on the baseline) */
+        if (f->em[0] > 0 && f->base[0] != 0) { em = f->em[0]; base = f->base[0]; }
         float hb[4], sb[4];
         if (kanji_hd_box('H', hb) && kanji_hd_box(u, sb) && sb[3] > sb[1] && hb[3] > 0) {
             float cap = hb[3] * em, es = cap * 0.95f / (sb[3] - sb[1]);

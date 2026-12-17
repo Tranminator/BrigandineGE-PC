@@ -731,6 +731,7 @@ static void exclusive_rows(int k, int n, float h) {
             if (s_excl_add[i] < 0) s_excl_add[i] = 0;
             if (s_excl_add[i] > CHEAT_ITEM_MAX) s_excl_add[i] = CHEAT_ITEM_MAX;
         }
+        if (s_excl_add[i] > items_exclusive_limit(i)) s_excl_add[i] = items_exclusive_limit(i);   /* (Brigandine: one in the game) */
         ImGui::PopID();
     }
     ImGui::EndTable();

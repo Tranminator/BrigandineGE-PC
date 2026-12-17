@@ -1,6 +1,7 @@
 /* New items: the game's item table moved to free RAM with room after its 148 items, and the new ones
  * (a gold star before their names: STAR_CHAR below): Brigandine (id 148), an armor nobody wears at
- * first (heavy armor, or a robe in Leonia and Esgares: golden_kind below), and Rebirth Elixir (id 149), used from the ITEM menu: a knight's level -1, its stats kept (see
+ * first (heavy armor, or a robe in Leonia and Caerleon: golden_kind below; worn
+ * by rulers only: hook_f_ov1_800CA71C; one in the game at most: the cheat gives none while one is anywhere), and Rebirth Elixir (id 149), used from the ITEM menu: a knight's level -1, its stats kept (see
  * rebirth_used at the end). Each has its own F2 > System box, off by default.
  *
  * The game: the item table is main EXE data at 0x80081BCC, 148 items x 20 bytes:
@@ -224,9 +225,22 @@ int items_exclusive_have(int ruler, int i) {
     int id = excl_id(i);
     return id >= 0 && ruler >= 0 && ruler < 6 ? rd8(stock_of(id, ruler)) : 0;
 }
+/* Brigandine: one in the game at most (user, 2026-12-17: every copy is one record, one kind - heavy
+ * armor or robe - so two kingdoms of two kinds cannot each have theirs). Anywhere: a stock, a knight */
+static int golden_anywhere(void) {
+    int n = 0;
+    for (int r = 0; r < 6; r++) n += rd8(STOCK + r);
+    for (int k = 0; k < KNIGHT_COUNT; k++) n += rd8(KNIGHTS + (u32)k * KNIGHT_SIZE + ARMOR) == GOLDEN_ID;
+    return n;
+}
+int items_exclusive_limit(int i) {
+    int id = excl_id(i);
+    return id == GOLDEN_ID ? (golden_anywhere() ? 0 : 1) : CHEAT_ITEM_MAX;
+}
 int items_exclusive_give(int ruler, int i, int n, int max) {
     int id = excl_id(i);
     if (id < 0 || ruler < 0 || ruler >= 6 || n <= 0) return 0;
+    if (id == GOLDEN_ID) { if (golden_anywhere()) return 0; n = 1; }
     u32 c = stock_of(id, ruler);
     int now = rd8(c) + n > max ? max : rd8(c) + n, got = now - rd8(c);
     if (got > 0) { wr8(c, (u8)now); rt_log("[items] cheat: %d %s to ruler %d (stock %d)", got, items_exclusive_name(i), ruler, now); }
@@ -265,11 +279,11 @@ static void ruler_gear(void) {
 }
 
 /* Heavy armor or robe: the armor takes the kind its holder's ruler wears - a robe in Leonia (Lyonesse,
- * Queen: a Saint's gear) and Esgares (Cai, Runeweaver: a Rune Caster's), heavy armor in the other four
+ * Queen: a Saint's gear) and Caerleon (Cai, Runeweaver: a Rune Caster's), heavy armor in the other four
  * (user, 2026-12-17). The holder: the kingdom of the knight who wears it (the owner of his castle,
  * knight +36; castle +9), else the kingdom with it in stock; neither (the EQUIP screen holding it in its
- * own copy): as it was. Kingdoms (the ruler blocks, in the game's order): 0 New Almekia (Lance),
- * 1 Caerleon (Vaynard), 2 Leonia (Lyonesse), 3 Esgares (Cai), 4 Iscalio (Dryst), 5 Norgard (Zemeckis) */
+ * own copy): as it was. Kingdoms (the ruler blocks, in the game's order): 0 Almekia (Lance),
+ * 1 Norgard (Vaynard), 2 Leonia (Lyonesse), 3 Caerleon (Cai), 4 Iscalio (Dryst), 5 Esgares (Zemeckis) */
 #define CASTLES      0x80096760u
 #define CASTLE_SIZE  28
 #define CASTLE_COUNT 41
@@ -534,6 +548,31 @@ int hook_f_ov1_800CA7E8(Ctx *c) {
     int n = (int)rd32(LIST_N);
     for (int i = 0; i < n && i < 148; i++)
         if (rd8(LIST_IDS + (u32)i * 2) == REBIRTH_ID) wr8(LIST_OFF + (u32)i, rebirth_usable() ? 0 : 1);
+    return 1;
+}
+
+/* ov1 800CA71C(type, off): the EQUIP list adds the stock's items of one type (ids at LIST_IDS, whether
+ * each may not be worn at LIST_OFF: 1 greys it, ○ does nothing). Brigandine: worn by rulers only (user,
+ * 2026-12-17; knight +38 bit 0x80, the six rulers - a ruler training in another class too), each in the
+ * kind their class wears (the class masks: a robe for Lyonesse and Cai, heavy armor for the others) */
+#define RULER_BIT   0x80u
+static int unit_is_ruler(void) {
+    return rd8(UNIT_COPY + 4) == 0 && (rd16(KNIGHTS + rd8(UNIT_COPY + 6) * (u32)KNIGHT_SIZE + 38) & RULER_BIT);
+}
+void f_ov1_800CA71C(Ctx *c);
+int hook_f_ov1_800CA71C(Ctx *c) {
+    static int inside;
+    if (inside) return 0;
+    int from = (int)rd32(LIST_N);
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_ov1_800CA71C(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    int n = (int)rd32(LIST_N);
+    for (int i = from < 0 ? 0 : from; i < n && i < 256; i++)
+        if (rd8(LIST_IDS + (u32)i * 2) == GOLDEN_ID && !unit_is_ruler()) {
+            wr8(LIST_OFF + (u32)i, 1);
+            if (trace()) rt_log("[items] EQUIP: %s greyed (not a ruler)", GOLDEN_NAME);
+        }
     return 1;
 }
 

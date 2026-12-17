@@ -27,6 +27,7 @@ int items_exclusive_count(void);
 const char *items_exclusive_name(int i);
 int items_exclusive_have(int k, int i);
 int items_exclusive_give(int k, int i, int n, int max);
+int items_exclusive_limit(int i);   /* most of item i the cheat may still add (Brigandine: 1, none while one is anywhere) */
 
 #ifdef __cplusplus
 }

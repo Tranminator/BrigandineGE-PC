@@ -115,6 +115,7 @@ imm:ov1:0x800CA7D4   # EQUIP / ITEM list of the stock: slti 148, 149 with the ar
 !0x8002C78C      # STATUS / EQUIP stats from items: the same (items.c)
 !ov1:0x800CBED8  # strategy: CLASS list of a knight (special classes change class, classchg.c)
 !ov1:0x800CBCBC  # strategy: put a class on a knight; a special class without moving a class line (classchg.c)
+!ov1:0x800CA71C  # strategy: EQUIP list adds one item type of the stock: Brigandine worn by rulers only (items.c)
 !ov1:0x800CA7E8  # strategy: ITEM list of the stock + which may be used: Rebirth Elixir on a knight above level 1 (items.c)
 !0x800320BC      # run a script of the file at 0x801BC000 (quests, events): quest 47 'The Stone Face 2' gives Rebirth Elixir (items.c)
 !ov1:0x800C2774  # strategy: pick a quest (weights D_800D9F24): BRIG_QUEST_FORCE=<n> for tests (items.c)

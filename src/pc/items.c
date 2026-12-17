@@ -599,7 +599,8 @@ int hook_f_ov1_800C8FC4(Ctx *c) {
     return 1;
 }
 
-/* A computer kingdom uses Rebirth Elixir too (user, 2026-12-18): one a turn, on its knight of the highest
+/* A computer kingdom uses Rebirth Elixir too, while F2 "Computer too" (rebirth_ai) is ticked (user,
+ * 2026-12-18): one a turn, on its knight of the highest
  * level (the first of them; a knight at the cap, level 30, gains nothing more by levelling, so it goes
  * first). The game's own item use, ov1 800D6918 (one step of a computer's Organize, kingdom
  * D_800A6978), only knows the stat items 0..6; after it, here: a knight in service (+38 bit 0) in a
@@ -614,7 +615,7 @@ int hook_f_ov1_800D6918(Ctx *c) {
     inside = 1; f_ov1_800D6918(c); inside = 0;
     c->r[29] = sp; c->r[31] = ra;
     int r = (int)rd32(AI_KINGDOM);
-    if (!g_settings.rebirth_elixir || r < 0 || r >= 6 || rd8(RULERS + (u32)r * RULER_SIZE + 7)) return 1;
+    if (!g_settings.rebirth_elixir || !g_settings.rebirth_ai || r < 0 || r >= 6 || rd8(RULERS + (u32)r * RULER_SIZE + 7)) return 1;
     if (rd32(TABLE + REBIRTH_ID * ITEM_SIZE) != REBIRTH_NAMES) return 1;
     u32 st = stock_of(REBIRTH_ID, r);
     if (!rd8(st)) return 1;
@@ -710,7 +711,7 @@ void f_ov1_800C2774(Ctx *c);
  * same way - its effect, its item into the stock - but shows no story (ov1 800C0C00: s6 = a player's,
  * else straight to its end), so the Elixir given with the story above never came. The quest is picked
  * here, called from 800C1D28 with s1 = the kingdom, s6 = a player's (user, 2026-12-18: the computer
- * does quests and gets their items too)) */
+ * does quests and gets their items too; only while F2 "Computer too", rebirth_ai, is ticked)) */
 #define PICK_FROM    0x800C1D30u                    /* return address of the resolver's call of 800C2774 */
 int hook_f_ov1_800C2774(Ctx *c) {
     static int inside, force = -2;
@@ -724,7 +725,7 @@ int hook_f_ov1_800C2774(Ctx *c) {
         c->r[2] = (u32)force;
     }
     int k = (int)c->r[17], player = c->r[22] != 0;
-    if (ra == PICK_FROM && c->r[2] == STONE_FACE_2 && !player && k >= 0 && k < 6 && g_settings.rebirth_elixir &&
+    if (ra == PICK_FROM && c->r[2] == STONE_FACE_2 && !player && k >= 0 && k < 6 && g_settings.rebirth_elixir && g_settings.rebirth_ai &&
         rd32(TABLE + REBIRTH_ID * ITEM_SIZE) == REBIRTH_NAMES) {
         u32 st = stock_of(REBIRTH_ID, k);
         if (rd8(st) < 99) wr8(st, (u8)(rd8(st) + 1));

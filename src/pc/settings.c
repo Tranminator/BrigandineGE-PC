@@ -59,6 +59,7 @@ void settings_load(void) {
             else if (sscanf(line, "start_level1=%d", &v) == 1) g_settings.start_level1 = v != 0;
             else if (sscanf(line, "special_class_change=%d", &v) == 1) g_settings.special_class_change = v != 0;
             else if (sscanf(line, "rebirth_elixir=%d", &v) == 1) g_settings.rebirth_elixir = v != 0;
+            else if (sscanf(line, "rebirth_ai=%d", &v) == 1) g_settings.rebirth_ai = v != 0;
         }
         fclose(f);
     }
@@ -78,6 +79,7 @@ void settings_load(void) {
     if ((e = getenv("BRIG_START_LEVEL1"))) g_settings.start_level1 = atoi(e) != 0;
     if ((e = getenv("BRIG_SPECIAL_CLASS"))) g_settings.special_class_change = atoi(e) != 0;
     if ((e = getenv("BRIG_REBIRTH"))) g_settings.rebirth_elixir = atoi(e) != 0;
+    if ((e = getenv("BRIG_REBIRTH_AI"))) g_settings.rebirth_ai = atoi(e) != 0;
     if ((e = getenv("BRIG_HD_FONT_FAMILY"))) g_settings.hd_font = clamp_range(atoi(e), 0, 2);
     settings_apply();
 }
@@ -100,9 +102,10 @@ void settings_save(void) {
                "# ruler_gear 0/1 = the special classes (rulers, Cador, Iria, Dinadan) use a base class's equipment\nruler_gear=%d\n"
                "# start_level1 0/1 = in a new game, the player's ruler and lieutenant start at level 1\nstart_level1=%d\n"
                "# special_class_change 0/1 = your special-class knights may take a base class and come back\nspecial_class_change=%d\n"
-               "# rebirth_elixir 0/1 = the item Rebirth Elixir (ITEM menu: a knight's level -1, stats kept), in the game\nrebirth_elixir=%d\n",
+               "# rebirth_elixir 0/1 = the item Rebirth Elixir (ITEM menu: a knight's level -1, stats kept), in the game\nrebirth_elixir=%d\n"
+               "# rebirth_ai 0/1 = computer kingdoms get Rebirth Elixir from quest 47 too, and use it\nrebirth_ai=%d\n",
             g_settings.bgm, g_settings.sfx, g_settings.movie, g_settings.vsync, g_settings.frameskip, g_settings.show_perf, g_settings.render_scale, g_settings.screen_fit, g_settings.fullscreen, g_settings.window_scale, g_settings.widescreen,
-            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear, g_settings.start_level1, g_settings.special_class_change, g_settings.rebirth_elixir);
+            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear, g_settings.start_level1, g_settings.special_class_change, g_settings.rebirth_elixir, g_settings.rebirth_ai);
     fclose(f);
 }
 

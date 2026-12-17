@@ -25,6 +25,7 @@ typedef struct {
     int start_level1;             /* 1 = a new game's player ruler and lieutenant start at level 1 (startlv.c); off by default */
     int special_class_change;     /* 1 = the player's special-class knights may change class and come back (classchg.c); off by default */
     int rebirth_elixir;           /* 1 = the item Rebirth Elixir (a knight's level -1, stats kept) is in the game (items.c); off by default */
+    int rebirth_ai;               /* 1 = computer kingdoms get Rebirth Elixir from quest 47 too and use it (items.c); off by default */
 } Settings;
 extern Settings g_settings;
 

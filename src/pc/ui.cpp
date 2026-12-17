@@ -404,6 +404,20 @@ static void tab_system(void) {
         help_point("At the start", "Nobody has it.");
         help_note("Off by default. Unticked, it is out of every stock.");
     });
+    ImGui::SameLine(0, 24);
+    ImGui::BeginDisabled(!rebirth);
+    bool rai = g_settings.rebirth_ai != 0;
+    if (ImGui::Checkbox("Computer too", &rai)) g_settings.rebirth_ai = rai;
+    ImGui::EndDisabled();
+    help("rebirth_ai", "Rebirth Elixir: Computer too", [] {
+        help_text("Whether the computer's kingdoms get the Rebirth Elixir and use it, as you do.");
+        ImGui::Spacing();
+        help_point("Getting it", "A computer knight back from the quest \"The Stone Face 2\" brings one to his kingdom's stock "
+                   "(the game shows no story for the computer's quests).");
+        help_point("Using it", "Each Organize turn, a computer kingdom with one in stock uses one on its knight of the highest level.");
+        help_point("Unticked", "Only you get it: the computer's quest gives nothing, and the computer never uses one.");
+        help_note("Off by default. Works only while Rebirth Elixir is ticked.");
+    });
     ImGui::Spacing();
 
     bool rg = g_settings.ruler_gear != 0;

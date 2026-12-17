@@ -1351,7 +1351,10 @@ static const struct { u64 img; int vx, vy, w, h, part; } LIMGS[] = {
  * and narrower than the word) */
 static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, im; const char *size_of; } LABELS[] = {
     { "LEADER|STOCK|PARTY", 344, 40, 91, 8 }, { "Ranking", 336, 64, 33, 8 }, { "ATTACK", 296, 72, 32, 8 },
-    { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 }, { "Attack", 424, 88, 46, 12, 1 }, { "Organize", 424, 104, 46, 12, 1 },
+    { "END|ACT", 256, 80, 34, 8 }, { "MAGIC", 296, 80, 28, 8 },
+    /* (not the strategy map flag's "Attack" (424,88) and "Organize" (424,104), 46x12: carved into their
+     * shaded plate, letters and plate one picture - redrawn, each its own size, on a plain plate, the
+     * words written over it; the user: the game's pixels as they are) */
     { "OK", 440, 120, 13, 8 }, { "Cancel", 456, 120, 29, 8 }, { "End", 488, 120, 16, 8 }, { "ZOMBIE!", 416, 136, 35, 8 },
     { "Mana", 256, 152, 23, 10 }, { "Hp.", 288, 152, 14, 10 }, { "Mp.", 304, 152, 14, 10 }, { "Str.", 320, 152, 16, 10 },
     { "Int.", 336, 152, 16, 10 }, { "Agi.", 352, 152, 16, 10 }, { "Mov.", 368, 152, 19, 10 }, { "Cost.", 392, 152, 22, 10 },

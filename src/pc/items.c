@@ -509,6 +509,18 @@ static u32 need(int cls, int lv) {
     return t;
 }
 
+/* the Elixir's effect on the knight record k (level >= 2): level - 1, EXP as above; returns the new EXP */
+static u32 level_down(u32 k) {
+    int cls = rd8(k + 4), lv = rd8(k + 5);
+    u32 exp = rd16(k + 6), from = need(cls, lv - 1), to = need(cls, lv - 2);
+    u32 made = exp > from ? exp - from : 0, room = from - to - 1;
+    u32 nexp = to + (made < room ? made : room);
+    wr8(k + 5, (u8)(lv - 1));
+    wr16(k + 6, (u16)nexp);
+    if (trace()) rt_log("[items] %s on %s: level %d -> %d, EXP %u -> %u", REBIRTH_NAME, knight_name(k), lv, lv - 1, exp, nexp);
+    return nexp;
+}
+
 static void rebirth_used(u32 stock) {
     int knight = rd8(UNIT_COPY + 4) == 0;
     u32 k = KNIGHTS + rd8(UNIT_COPY + 6) * (u32)KNIGHT_SIZE;
@@ -518,15 +530,9 @@ static void rebirth_used(u32 stock) {
         if (trace()) rt_log("[items] %s on %s: no effect, back to the stock", REBIRTH_NAME, knight ? "a level-1 knight" : "a monster");
         return;
     }
-    int cls = rd8(k + 4);
-    u32 exp = rd16(k + 6), from = need(cls, lv - 1), to = need(cls, lv - 2);
-    u32 made = exp > from ? exp - from : 0, room = from - to - 1;
-    u32 nexp = to + (made < room ? made : room);
-    wr8(k + 5, (u8)(lv - 1));
-    wr16(k + 6, (u16)nexp);
+    u32 nexp = level_down(k);
     wr8(UNIT_COPY + 0x12, (u8)(lv - 1));
     wr16(UNIT_COPY + 0x10, (u16)nexp);
-    if (trace()) rt_log("[items] %s on %s: level %d -> %d, EXP %u -> %u", REBIRTH_NAME, knight_name(k), lv, lv - 1, exp, nexp);
 }
 
 /* ov1 800CA7E8: the ITEM list of the stock (ids D_800DC690 + i * 2, D_800DC680 of them) and whether
@@ -590,6 +596,40 @@ int hook_f_ov1_800C8FC4(Ctx *c) {
     rebirth_used(stock);
     f_ov1_800CA7E8(c);                              /* the ITEM list again, with the count (the game does it for ids 0..11) */
     c->r[29] = sp; c->r[31] = ra;
+    return 1;
+}
+
+/* A computer kingdom uses Rebirth Elixir too (user, 2026-12-18): one a turn, on its knight of the highest
+ * level (the first of them; a knight at the cap, level 30, gains nothing more by levelling, so it goes
+ * first). The game's own item use, ov1 800D6918 (one step of a computer's Organize, kingdom
+ * D_800A6978), only knows the stat items 0..6; after it, here: a knight in service (+38 bit 0) in a
+ * castle the kingdom owns (knight +36, castle +9), at level 2 or more. */
+#define AI_KINGDOM   0x800A6978u
+#define IN_SERVICE   0x01u
+void f_ov1_800D6918(Ctx *c);
+int hook_f_ov1_800D6918(Ctx *c) {
+    static int inside;
+    if (inside) return 0;
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_ov1_800D6918(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    int r = (int)rd32(AI_KINGDOM);
+    if (!g_settings.rebirth_elixir || r < 0 || r >= 6 || rd8(RULERS + (u32)r * RULER_SIZE + 7)) return 1;
+    if (rd32(TABLE + REBIRTH_ID * ITEM_SIZE) != REBIRTH_NAMES) return 1;
+    u32 st = stock_of(REBIRTH_ID, r);
+    if (!rd8(st)) return 1;
+    u32 best = 0;
+    for (int i = 0; i < KNIGHT_COUNT; i++) {
+        u32 k = KNIGHTS + (u32)i * KNIGHT_SIZE;
+        int cs = rd8(k + 36);
+        if (!(rd16(k + 38) & IN_SERVICE) || cs >= CASTLE_COUNT ||
+            rd8(CASTLES + (u32)cs * CASTLE_SIZE + CASTLE_OWNER) != r || rd8(k + 5) < 2) continue;
+        if (!best || rd8(k + 5) > rd8(best + 5)) best = k;
+    }
+    if (!best) return 1;
+    wr8(st, (u8)(rd8(st) - 1));
+    if (trace()) rt_log("[items] kingdom %d (computer) uses %s, %u left:", r, REBIRTH_NAME, rd8(st));
+    level_down(best);
     return 1;
 }
 

@@ -120,4 +120,5 @@ imm:ov1:0x800CA7D4   # EQUIP / ITEM list of the stock: slti 148, 149 with the ar
 !0x800320BC      # run a script of the file at 0x801BC000 (quests, events): quest 47 'The Stone Face 2' gives Rebirth Elixir (items.c)
 !ov1:0x800C2774  # strategy: pick a quest (weights D_800D9F24): a computer on quest 47 gets Rebirth Elixir; BRIG_QUEST_FORCE=<n> for tests (items.c)
 !ov1:0x800C8FC4  # strategy: ITEM menu (use an item), per frame: Rebirth Elixir's effect after the game's (items.c)
+!ov1:0x800D6918  # strategy: a computer's Organize, its item use (stat items 0..6): then Rebirth Elixir on its highest-level knight (items.c)
 !ov1:0x800CBDB0  # strategy: CLASS window on a knight of class 103-106 (King, Mad Tyrant, Killer Doll, Blade Master) takes the knight way (classchg.c)

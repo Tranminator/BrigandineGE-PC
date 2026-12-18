@@ -1348,6 +1348,7 @@ static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx
 static const struct { u64 img; int vx, vy, w, h, part; } LIMGS[] = {
     { UI_IMG, 896, 0, 128, 256, 0 },
     { 0x2eccb9ce4a32648bull, 512, 217, 64, 19, 1 },   /* "ORGANIZE PHASE" "ATTACK PHASE": italic, 19 px, right+down shadow */
+    { 0x2b5dd4059a8ed9cfull, 896, 256, 61, 56, 0 },   /* the intro's "E3 STAFF" screen: its words (VECS) */
 };
 #define NLIMG ((int)(sizeof LIMGS / sizeof LIMGS[0]))
 /* size_of: the label set at another's size and weight, on its baseline (the turn banner's figures: at the
@@ -1382,6 +1383,166 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
                                            * 3 rows below their cell's top ("STR +1") */
 };
 #define NLABEL ((int)(sizeof LABELS / sizeof LABELS[0]))
+/* Pictures of words that are no font: the intro's "E3 STAFF" screen (hi-res, 640 wide: a texel is half a
+ * pixel wide), white with grey edges on black, palette clut (a grey ramp, 1 the brightest, 15 black).
+ * Redrawn whole (entry kind 4): "E3 STAFF" from straight outlines measured on the game's letters
+ * (E3_RINGS), the copyright line in Inter (kanji_line_draw), each at the game's ink width and place. */
+static const struct { int im, x, y, w, h; u32 clut; const char *text; } VECS[] = {
+    { 2, 0, 0, 244, 16, 0x7FF8, NULL },
+    { 2, 0, 16, 156, 10, 0x7FF8, "Character design" },
+    { 2, 0, 32, 164, 9, 0x7FF8, "\xC2\xA9Yukitoshi Hotani" },
+    { 2, 0, 48, 208, 8, 0x7FF8, "\xC2\xA9YOUZI KURATI 2000" },
+};
+#define NVEC ((int)(sizeof VECS / sizeof VECS[0]))
+/* "E3 STAFF": each letter's outline (x: texels, y: rows of the picture), holes as rings of the same
+ * letter (even-odd); straight sides and the letters' cut corners as the game's, every corner then
+ * rounded by one pixel (the user's choice: sharp corners looked cut, more looked soft) */
+static const struct { int g, n; float p[18][2]; } E3_RINGS[] = {
+    { 0, 16, { {28, 2}, {39, 2}, {39, 4.2f}, {29.3f, 4.2f}, {19.8f, 6.6f}, {19.8f, 7.45f}, {38.7f, 7.45f}, {38.7f, 9.55f}, {19.8f, 9.55f}, {19.8f, 10.4f}, {29.3f, 12.75f}, {39, 12.75f}, {39, 15}, {28, 15}, {11, 10.8f}, {11, 6.2f} } },   /* E */
+    { 1, 18, { {44, 2}, {69.8f, 2}, {69.8f, 5.4f}, {63.3f, 7.45f}, {71, 7.45f}, {74.9f, 9.8f}, {74.9f, 11.4f}, {66.5f, 15}, {44, 15}, {44, 12.75f}, {64.5f, 12.75f}, {67.3f, 11.5f}, {67.3f, 10.3f}, {64.5f, 9.55f}, {49.2f, 9.55f}, {49.2f, 7.45f}, {60.3f, 4.2f}, {44, 4.2f} } },   /* 3 */
+    { 2, 14, { {101.5f, 2}, {123.4f, 2}, {123.4f, 4.2f}, {103.3f, 4.2f}, {103.3f, 6}, {123.4f, 9.55f}, {123.4f, 12.6f}, {117, 15}, {95.2f, 15}, {95.2f, 12.75f}, {115.5f, 12.75f}, {115.5f, 10.6f}, {95.2f, 6.75f}, {95.2f, 4.3f} } },   /* S */
+    { 3, 8, { {126, 2}, {154.7f, 2}, {154.7f, 4.2f}, {144.4f, 4.2f}, {144.4f, 15}, {135.9f, 15}, {135.9f, 4.2f}, {126, 4.2f} } },   /* T */
+    { 4, 10, { {163.5f, 2}, {176.5f, 2}, {185.7f, 5.5f}, {185.7f, 15}, {178, 15}, {178, 9.55f}, {162.4f, 9.55f}, {162.4f, 15}, {154.6f, 15}, {154.6f, 5} } },   /* A */
+    { 4, 6, { {165.6f, 4.2f}, {174.4f, 4.2f}, {178, 5.6f}, {178, 7.45f}, {162.4f, 7.45f}, {162.4f, 5.3f} } },   /* A's hole */
+    { 5, 12, { {197.3f, 2}, {212, 2}, {212, 4.2f}, {199.5f, 4.2f}, {195.9f, 5.2f}, {195.9f, 7.45f}, {212, 7.45f}, {212, 9.55f}, {195.9f, 9.55f}, {195.9f, 15}, {188.3f, 15}, {188.3f, 4.9f} } },   /* F */
+    { 6, 12, { {220.5f, 2}, {234, 2}, {234, 4.2f}, {222.6f, 4.2f}, {219.2f, 5.2f}, {219.2f, 7.45f}, {233.7f, 7.45f}, {233.7f, 9.55f}, {219.2f, 9.55f}, {219.2f, 15}, {211.6f, 15}, {211.6f, 4.9f} } },   /* F */
+};
+#define NE3 ((int)(sizeof E3_RINGS / sizeof E3_RINGS[0]))
+#define E3_CORNER 1.0f   /* corner radius, in pixels (rows) */
+#define E3_ARC 8         /* steps per corner */
+static float (*s_e3)[2]; static int s_e3_n[NE3], s_e3_at[NE3];   /* the rounded outlines */
+static void e3_round(void) {
+    if (s_e3) return;
+    int tot = 0;
+    for (int r = 0; r < NE3; r++) tot += E3_RINGS[r].n * (E3_ARC + 1);
+    s_e3 = (float (*)[2])malloc((size_t)tot * sizeof *s_e3);
+    int o = 0;
+    for (int r = 0; r < NE3; r++) {
+        int n = E3_RINGS[r].n;
+        s_e3_at[r] = o;
+        for (int i = 0; i < n; i++) {   /* in the screen's proportions: a texel is half a row wide */
+            const float *p0 = E3_RINGS[r].p[(i + n - 1) % n], *p1 = E3_RINGS[r].p[i], *p2 = E3_RINGS[r].p[(i + 1) % n];
+            float ax = (p0[0] - p1[0]) * 0.5f, ay = p0[1] - p1[1], bx = (p2[0] - p1[0]) * 0.5f, by = p2[1] - p1[1];
+            float la = sqrtf(ax * ax + ay * ay), lb = sqrtf(bx * bx + by * by);
+            float t = fminf(E3_CORNER, fminf(la, lb) * 0.45f);
+            float sx = ax / la * t, sy = ay / la * t, ex = bx / lb * t, ey = by / lb * t;   /* from the corner */
+            for (int k = 0; k <= E3_ARC; k++) {   /* a quadratic curve, the corner its control point */
+                float u = (float)k / E3_ARC, w0 = (1 - u) * (1 - u), w2 = u * u;
+                s_e3[o][0] = p1[0] + (w0 * sx + w2 * ex) * 2.0f;
+                s_e3[o][1] = p1[1] + w0 * sy + w2 * ey;
+                o++;
+            }
+        }
+        s_e3_n[r] = o - s_e3_at[r];
+    }
+}
+static int cmpf(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return x < y ? -1 : x > y; }
+/* coverage (0..1) of the outlines, W x H at K pixels per texel: 4 lines per pixel, each line's spans exact */
+static void e3_cover(int K, int W, int H, float *cov) {
+    e3_round();
+    float xs[256], sp[512][2];
+    for (int Y = 0; Y < H; Y++)
+        for (int s = 0; s < 4; s++) {
+            float y = (Y + (s + 0.5f) / 4) / K;
+            int nsp = 0;
+            for (int g = 0, r = 0; r < NE3; g++) {   /* a letter: its rings' crossings, inside between pairs */
+                int n = 0;
+                for (; r < NE3 && E3_RINGS[r].g == g; r++) {
+                    const float (*q)[2] = s_e3 + s_e3_at[r];
+                    for (int i = 0, m = s_e3_n[r]; i < m; i++) {
+                        const float *a = q[i], *b = q[(i + 1) % m];
+                        if ((a[1] > y) != (b[1] > y) && n < 256) xs[n++] = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+                    }
+                }
+                qsort(xs, (size_t)n, sizeof xs[0], cmpf);
+                for (int i = 0; i + 1 < n && nsp < 512; i += 2) { sp[nsp][0] = xs[i] * K; sp[nsp][1] = xs[i + 1] * K; nsp++; }
+            }
+            qsort(sp, (size_t)nsp, sizeof sp[0], cmpf);   /* (by start) merged: letters that touch */
+            float *row = cov + (size_t)Y * W;
+            for (int i = 0; i < nsp;) {
+                float a = sp[i][0], b = sp[i][1];
+                for (i++; i < nsp && sp[i][0] <= b; i++) if (sp[i][1] > b) b = sp[i][1];
+                if (a < 0) a = 0;
+                if (b > W) b = (float)W;
+                for (int X = (int)floorf(a); X < W && X < b; X++) {
+                    float l = fmaxf(a, (float)X), rr = fminf(b, (float)X + 1);
+                    if (rr > l) row[X] += (rr - l) * 0.25f;
+                }
+            }
+        }
+}
+int kanji_line_draw(const char *text, float cap_px, float ink_w, int W, int H, float x0, float base, float *cov);
+float kanji_line_desc(const char *text);
+/* a line of words in the game's picture (an entry's texels, coverage from the palette's luminance): its
+ * ink's left and right, its capitals' top and height (the first letter, or the one after the copyright
+ * sign; rows weighted by coverage) */
+typedef struct { int l, r; float top, cap; } LineM;
+static int line_measure(const Ent *e, const float lum[16], LineM *m) {
+    int w = e->sw, h = e->sh, l = w, r = -1;
+    static float c[64 * 256];
+    if (w > 256 || h > 64) return 0;
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+        float v = fminf(1.0f, lum[e->src[j * w + i]] / lum[1]);
+        c[j * w + i] = v;
+        if (v > 0.35f) { if (i < l) l = i; if (i + 1 > r) r = i + 1; }
+    }
+    if (r <= l) return 0;
+    int a = l, b = l, skip = (unsigned char)VECS[e->def].text[0] == 0xC2;
+    for (int pass = 0; pass <= skip; pass++) {
+        if (pass) { a = b + 1; while (a < r) { int ink = 0; for (int j = 0; j < h; j++) ink |= c[j * w + a] > 0.35f; if (ink) break; a++; } }
+        b = a;
+        while (b + 1 < r) { int ink = 0; for (int j = 0; j < h; j++) ink |= c[j * w + b + 1] > 0.35f; if (!ink) break; b++; }
+    }
+    float cap = 0; int bot = -1;
+    for (int j = 0; j < h; j++) {
+        float mx = 0;
+        for (int i = a; i <= b; i++) mx = fmaxf(mx, c[j * w + i]);
+        if (mx > 0.35f) bot = j;
+        cap += mx > 0.05f ? mx : 0;
+    }
+    if (bot < 0) return 0;
+    float mb = 0;
+    for (int i = a; i <= b; i++) mb = fmaxf(mb, c[bot * w + i]);
+    m->l = l; m->r = r; m->cap = cap; m->top = bot + 1 - (1 - mb) - cap;
+    return 1;
+}
+static int vec_make(Ent *e, u8 *px, int K) {
+    int d = e->def, W = e->sw * K, H = e->sh * K;
+    float lum[16];   /* the palette: a grey ramp, or not redrawn */
+    for (int i = 0; i < 16; i++) {
+        u16 c = g_vram[((VECS[d].clut >> 6) & 511) * VRAM_W + (VECS[d].clut & 63) * 16 + i];
+        lum[i] = (float)((c & 31) + ((c >> 5) & 31) + ((c >> 10) & 31)) / 3.0f;
+    }
+    for (int i = 2; i < 16; i++) if (lum[i] > lum[i - 1] + 0.5f) return 0;
+    if (lum[1] < 16 || lum[15] > 2) return 0;
+    float *cov = (float *)calloc((size_t)W * H, sizeof(float));
+    int ok = 1;
+    if (!VECS[d].text) e3_cover(K, W, H, cov);
+    else {
+        /* one size for the picture's lines (the copyright line is three pictures): the game's capitals,
+         * made smaller where a line's tails ("g") would not fit in its picture below them; each line's
+         * capitals keep their top, its ink its width and place */
+        LineM m;
+        float cap = 1e9f;
+        for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
+            LineM mq;
+            if (q->kind != 4 || !VECS[q->def].text || !line_measure(q, lum, &mq)) continue;
+            float fit = (q->sh - 0.1f - mq.top) / (1.0f + kanji_line_desc(VECS[q->def].text));
+            cap = fminf(cap, fminf(mq.cap, fit));
+        }
+        ok = line_measure(e, lum, &m) && cap < 1e9f &&
+             kanji_line_draw(VECS[d].text, cap * K, (float)(m.r - m.l) * K, W, H, (float)m.l * K, (m.top + cap) * K, cov);
+    }
+    if (ok)
+        for (int i = 0; i < W * H; i++) {   /* the nearest grey of the palette (1..15: 0 is transparent here) */
+            float t = fminf(1.0f, cov[i]) * lum[1];
+            int best = 15;
+            for (int k = 1; k < 16; k++) if (fabsf(lum[k] - t) < fabsf(lum[best] - t)) best = k;
+            px[i] = (u8)best;
+        }
+    free(cov);
+    return ok;
+}
 #define NSHEET ((int)(sizeof FONT_SHEETS / sizeof FONT_SHEETS[0]))
 #define NROW ((int)(sizeof FONT_ROWS / sizeof FONT_ROWS[0]))
 
@@ -1412,7 +1573,7 @@ static void cell_pos(const Ent *e, int n, int *cx, int *cy, unsigned *u) {
 }
 /* learn an entry's cells into its font (colours first: the size rules need them) */
 static void ent_learn(Ent *e) {
-    if (e->kind == 3) return;   /* labels learn in label_make */
+    if (e->kind >= 3) return;   /* labels learn in label_make; pictures of words learn nothing */
     if (e->kind == 0 && seeded(e->f)) return;   /* it learnt from its whole alphabet (font_seed) */
     int cw, ch, n = ent_cells(e, &cw, &ch);
     static u8 idx[16 * 24];
@@ -1903,8 +2064,18 @@ static unsigned ent_ver(const Ent *e) {
     return v;
 }
 static int ent_make(Ent *e) {
-    int K = s_K, PW = e->sw * K, PH = e->sh * K, cw = 0, ch = 0, n = e->kind == 3 ? 0 : ent_cells(e, &cw, &ch), done = 0;
+    int K = s_K, PW = e->sw * K, PH = e->sh * K, cw = 0, ch = 0, n = e->kind >= 3 ? 0 : ent_cells(e, &cw, &ch), done = 0;
     double t0 = TRACE && e->kind != 3 ? now_ms() : 0;
+    if (e->kind == 4) {   /* a picture of words redrawn whole (VECS) */
+        u8 *vp = (u8 *)calloc((size_t)PW * PH, 1);
+        if (!vec_make(e, vp, K)) { free(vp); return 0; }
+        int same4 = e->px && e->K == K;
+        free(e->px); e->px = vp; e->K = K; e->ver = ent_ver(e);
+        if (TRACE) rt_log("[ht] words %d,%d %dx%d redrawn (%.1f ms)", e->sx, e->sy, e->sw, e->sh, now_ms() - t0);
+        if (same4 && e->gen == s_gen && s_atlas) { hw_text_flush(); atlas_upload(e); }
+        else e->gen = 0;
+        return 1;
+    }
     int alost[128], aring[128];   /* (BRIG_HD_AUDIT: per cell, the deepest cut (HD px) << 16 | its area; -1 = not redrawn) */
     for (int k = 0; k < 128; k++) alost[k] = aring[k] = -1;
     u8 *px = (u8 *)calloc((size_t)PW * PH, 1);
@@ -2091,8 +2262,15 @@ static void glyph_add(u64 img, unsigned u, int x, int y, int w, int h) {
 /* the labels of picture m (LIMGS) at x,y in VRAM: their entries, made once */
 static void labels_add(int m, int x, int y) {
     u64 img = LIMGS[m].img;
-    for (Ent *e = ent_first(img); e; e = e->next_same) if (e->kind == 3) return;
+    for (Ent *e = ent_first(img); e; e = e->next_same) if (e->kind == 3 || e->kind == 4) return;
     int n = 0;
+    for (int k = 0; k < NVEC; k++) {
+        if (VECS[k].im != m) continue;
+        Ent *e = ent_add(img, VECS[k].x, VECS[k].y, VECS[k].w, VECS[k].h, 4, k);
+        read_texels(x, y, VECS[k].x, VECS[k].y, VECS[k].w, VECS[k].h, e->src);
+        e->f = (GFont *)calloc(1, sizeof(GFont));
+        n++;
+    }
     for (int k = 0; k < NLABEL; k++) {
         if (LABELS[k].im != m) continue;
         Ent *e = ent_add(img, LABELS[k].x, LABELS[k].y, LABELS[k].w, LABELS[k].h, 3, k);
@@ -2107,7 +2285,7 @@ static void labels_add(int m, int x, int y) {
      * banner, the first blow's damage figures (3.7 ms), the battle panel's first show ("Mp." "Hp."
      * "LV.": 2.2 ms with the unit's name) each stalled a beat */
     for (Ent *e = ent_first(img); e; e = e->next_same)
-        if ((e->kind == 2 || e->kind == 3) &&
+        if ((e->kind == 2 || e->kind == 3) &&   /* (pictures of words: when first drawn, their palette loaded by then) */
             (!e->px || e->K != s_K || e->ver != ent_ver(e)) &&
             !(e->fail_K == s_K && e->fail_ver == ent_ver(e)) && !ent_make(e)) {
             e->fail_K = s_K; e->fail_ver = ent_ver(e);
@@ -2162,6 +2340,7 @@ static int part_add(int m) {
 static int fontimg_dims(int w, int h) {
     for (int f = 0; f < NSHEET; f++) if (FONT_SHEETS[f].w == w && FONT_SHEETS[f].h == h) return 1;
     for (int f = 0; f < NROW; f++) if (FONT_ROWS[f].w == w && FONT_ROWS[f].h == h) return 1;
+    for (int m = 0; m < NLIMG; m++) if (!LIMGS[m].part && LIMGS[m].w == w && LIMGS[m].h == h) return 1;
     return 0;
 }
 
@@ -2261,7 +2440,7 @@ int ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr, int *cls) 
  * set beside them moves up as much */
 float ht_lay_rise(void) {
     const Ent *e = s_lk;
-    if (!e || e->kind == 3 || !e->f || e->f->gbase <= 0 || e->f->base[0] <= 0) return 0;
+    if (!e || e->kind >= 3 || !e->f || e->f->gbase <= 0 || e->f->base[0] <= 0) return 0;
     return e->f->gbase - e->f->base[0];
 }
 int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {

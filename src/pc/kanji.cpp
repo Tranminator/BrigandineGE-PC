@@ -387,6 +387,73 @@ extern "C" int kanji_hd_draw_max(unsigned u, int K, int W, int H, float cx, floa
     return hd_draw(u, K, W, H, cx, base, em, wfac, max_w, light, out, true);
 }
 
+// One line of text in Inter Regular (the intro's copyright line, hdtext.c): coverage 0..1 added (the higher
+// kept) into a W x H image (pixels of the game's texture times K). Its capitals cap_px tall, its ink from
+// x0 to x0 + ink_w (stretched to it: the game's line keeps its width and place), its baseline on row base.
+// 1 = drawn.
+static stbtt_fontinfo s_line_font; static int s_line_state;   // 0 untried, 1 ok, -1 none
+static int line_utf8(const char **s) {
+    const unsigned char *p = (const unsigned char *)*s; int c = *p++;
+    if (c >= 0xE0 && p[0] && p[1]) { c = (c & 15) << 12 | (p[0] & 63) << 6 | (p[1] & 63); p += 2; }
+    else if (c >= 0xC0 && p[0]) { c = (c & 31) << 6 | (p[0] & 63); p += 1; }
+    *s = (const char *)p; return c;
+}
+// how far the line's ink reaches below its baseline, in capital heights (0: nothing below)
+extern "C" float kanji_line_desc(const char *text) {
+    if (!s_line_state) s_line_state = hd_open("assets/fonts/Inter-Regular.ttf", &s_line_font) ? 1 : -1;
+    int hx0, hy0, hx1, hy1;
+    if (s_line_state != 1 || !stbtt_GetCodepointBox(&s_line_font, 'H', &hx0, &hy0, &hx1, &hy1) || hy1 <= 0) return 0;
+    int lo = 0;
+    for (const char *s = text; *s;) {
+        int c = line_utf8(&s), bx0, by0, bx1, by1;
+        if (stbtt_GetCodepointBox(&s_line_font, c, &bx0, &by0, &bx1, &by1) && by0 < lo) lo = by0;
+    }
+    return (float)-lo / hy1;
+}
+extern "C" int kanji_line_draw(const char *text, float cap_px, float ink_w, int W, int H, float x0, float base, float *cov) {
+    if (!s_line_state) s_line_state = hd_open("assets/fonts/Inter-Regular.ttf", &s_line_font) ? 1 : -1;
+    if (s_line_state != 1 || cap_px <= 0 || ink_w <= 0) return 0;
+    stbtt_fontinfo *fi = &s_line_font;
+    int hx0, hy0, hx1, hy1;
+    if (!stbtt_GetCodepointBox(fi, 'H', &hx0, &hy0, &hx1, &hy1) || hy1 <= 0) return 0;
+    float sc = cap_px / (float)hy1;
+    // the line's ink at that size, then the width it is stretched by
+    float pen = 0, l = 1e9f, r = -1e9f; int prev = 0;
+    for (const char *s = text; *s;) {
+        int c = line_utf8(&s), adv, lsb, bx0, by0, bx1, by1;
+        stbtt_GetCodepointHMetrics(fi, c, &adv, &lsb);
+        if (prev) pen += stbtt_GetCodepointKernAdvance(fi, prev, c) * sc;
+        if (stbtt_GetCodepointBox(fi, c, &bx0, &by0, &bx1, &by1)) { l = fminf(l, pen + bx0 * sc); r = fmaxf(r, pen + bx1 * sc); }
+        pen += adv * sc; prev = c;
+    }
+    if (r <= l) return 0;
+    float sx = ink_w / (r - l);
+    pen = 0; prev = 0;
+    for (const char *s = text; *s;) {
+        int c = line_utf8(&s), adv, lsb;
+        stbtt_GetCodepointHMetrics(fi, c, &adv, &lsb);
+        if (prev) pen += stbtt_GetCodepointKernAdvance(fi, prev, c) * sc;
+        float px = x0 + (pen - l) * sx;
+        int ipx = (int)floorf(px), gx0, gy0, gx1, gy1;
+        stbtt_GetCodepointBitmapBoxSubpixel(fi, c, sc * sx, sc, px - ipx, 0, &gx0, &gy0, &gx1, &gy1);
+        int gw = gx1 - gx0, gh = gy1 - gy0;
+        if (gw > 0 && gh > 0) {
+            unsigned char *g = (unsigned char *)calloc((size_t)gw * gh, 1);
+            stbtt_MakeCodepointBitmapSubpixel(fi, g, gw, gh, gw, sc * sx, sc, px - ipx, 0, c);
+            int oy = (int)floorf(base + 0.5f) + gy0;
+            for (int j = 0; j < gh; j++) for (int i = 0; i < gw; i++) {
+                int X = ipx + gx0 + i, Y = oy + j;
+                if (X < 0 || X >= W || Y < 0 || Y >= H) continue;
+                float v = g[j * gw + i] / 255.0f;
+                if (v > cov[Y * W + X]) cov[Y * W + X] = v;
+            }
+            free(g);
+        }
+        pen += adv * sc; prev = c;
+    }
+    return 1;
+}
+
 // save state: the code->slot table (addresses handed to the game must stay valid)
 extern "C" void kanji_state(StateIO *s) {
     ST(s, s_count);

@@ -414,7 +414,10 @@ class FuncGen:
                 continue
             # control flow with delay slot
             ds_a = a + 4
-            ds = seg.word(ds_a) if ds_a < self.end else 0
+            # (the delay slot runs before the jump even where it lies past the function's end: a
+            # function split right after a jump - the English patch's tail jumps back into the game
+            # with its string in the delay slot - lost it; the popup asking "Overwrite save?" had none)
+            ds = seg.word(ds_a) if ds_a < self.end or seg.in_code(ds_a) else 0
             if self.is_branch(ds):
                 ds = 0  # branch in delay slot: not emitted by compilers; ignore
             ds_c = self.simple(ds_a, ds) if ds else ""

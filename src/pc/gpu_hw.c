@@ -262,6 +262,49 @@ static const char FS_SIDE[] =
     "  o = vec4(c * f * mix(0.8, 0.25, sqrt(t)), 1.0);\n"
     "}\n";
 static GLuint s_side_prog; static GLint us_src, us_pic, us_area, us_vram, us_kind, us_p8, us_p8clut;
+/* the title's castle with widescreen on: a 640x240 picture (hi-res mode) the game uploads every frame,
+ * with black bands of its own above and below (rows outside u_rows). The sides and the bands are filled
+ * from the picture as shown (fades and flashes included), as the event pictures' sides: mirrored about
+ * its edge, blurred more and darker further out. Made at native size (320 units + the sides), then
+ * stretched over the screen around the picture */
+static const char FS_HPFILL[] =
+    "#version 330 core\n"
+    "uniform sampler2D u_src; uniform ivec4 u_area; uniform ivec4 u_rows;\n"   /* x0 y0 E S | first, last row */
+    "out vec4 o;\n"
+    "vec3 at(float x, float y) {\n"
+    "  int px = int(clamp(x, 0.0, 319.0)) * 2, py = int(clamp(y, float(u_rows.x), float(u_rows.y)));\n"
+    "  return texelFetch(u_src, (u_area.xy + ivec2(px, py)) * u_area.w + u_area.w / 2, 0).rgb;\n"
+    "}\n"
+    "void main() {\n"
+    "  float E = float(u_area.z), top = float(u_rows.x), bot = float(u_rows.y) + 1.0;\n"
+    "  float x = gl_FragCoord.x - E, y = gl_FragCoord.y;\n"
+    "  float dx = x < 0.0 ? -x : max(x - 320.0, 0.0), dy = y < top ? top - y : max(y - bot, 0.0);\n"
+    "  float sx = x < 0.0 ? -x : x > 320.0 ? 640.0 - x : x;\n"      /* mirrored about the edge */
+    "  float sy = y < top ? 2.0 * top - y : y > bot ? 2.0 * bot - y : y;\n"
+    "  float d = length(vec2(dx, dy));\n"
+    "  float r = 4.0 + d * 0.6;\n"
+    "  vec3 c = vec3(0.0);\n"
+    "  for (int j = -4; j <= 4; j++) for (int i = -4; i <= 4; i++)\n"
+    "    c += at(sx + float(i) * r / 4.0, sy + float(j) * r / 4.0);\n"
+    "  c /= 81.0;\n"
+    "  float t = clamp(d / E, 0.0, 1.0);\n"
+    "  o = vec4(c * mix(0.8, 0.25, sqrt(t)), 1.0);\n"
+    "}\n";
+static const char FS_HPSHOW[] =
+    "#version 330 core\n"
+    "uniform sampler2D u_src; uniform sampler2D u_fill; uniform ivec4 u_area; uniform ivec4 u_rows;\n"
+    "out vec4 o;\n"
+    "void main() {\n"
+    "  int S = u_area.w; float E = float(u_area.z);\n"
+    "  float x = gl_FragCoord.x / float(2 * S) - E, y = gl_FragCoord.y / float(S);\n"   /* 320 units */
+    "  if (x >= 0.0 && x < 320.0 && y >= float(u_rows.x) && y < float(u_rows.y + 1)) {\n"
+    "    o = vec4(texelFetch(u_src, u_area.xy * S + ivec2(gl_FragCoord.xy) - ivec2(u_area.z * 2 * S, 0), 0).rgb, 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "  o = vec4(texture(u_fill, vec2((x + E) / (320.0 + 2.0 * E), y / 240.0)).rgb, 1.0);\n"
+    "}\n";
+static GLuint s_hpfill_prog, s_hpshow_prog, s_hp_tex, s_hp_fbo; static int s_hp_tw;
+static GLint uh_src, uh_area, uh_rows, uh2_src, uh2_fill, uh2_area, uh2_rows;
 /* per display buffer: the event picture as the game uploaded it (native 320x240), before the text box
  * and portraits are drawn over it. The sides are made from this, so they hold still while those change */
 static GLuint s_pic_tex[2], s_pic_fbo[2];
@@ -701,6 +744,12 @@ static int init_once(void) {
     s_prog = build(VS, FS);
     s_copy_prog = build(VS, FS_COPY);
     s_side_prog = build(VS_SIDE, FS_SIDE);
+    s_hpfill_prog = build(VS_SIDE, FS_HPFILL);
+    s_hpshow_prog = build(VS_SIDE, FS_HPSHOW);
+    uh_src = glGetUniformLocation(s_hpfill_prog, "u_src"); uh_area = glGetUniformLocation(s_hpfill_prog, "u_area");
+    uh_rows = glGetUniformLocation(s_hpfill_prog, "u_rows");
+    uh2_src = glGetUniformLocation(s_hpshow_prog, "u_src"); uh2_fill = glGetUniformLocation(s_hpshow_prog, "u_fill");
+    uh2_area = glGetUniformLocation(s_hpshow_prog, "u_area"); uh2_rows = glGetUniformLocation(s_hpshow_prog, "u_rows");
     s_text_prog = build(VS_TEXT, FS_TEXT);
     if (!s_prog || !s_copy_prog || !s_side_prog || !s_text_prog) return 0;
     ut_vram = glGetUniformLocation(s_text_prog, "u_vram");
@@ -1309,6 +1358,22 @@ void hw_pre_write(int x, int y, int w, int h) {
 /* display frames; per buffer: the last full-picture upload, and for how many display frames in a row
  * one came (event pictures are uploaded again every frame; a still screen uploaded once is not one) */
 static unsigned s_disp_no = 1000, s_pic_up[2], s_pic_run[2];
+/* the title's 640x240 picture (FS_HPFILL), per buffer: last upload, display frames in a row, and the
+ * rows of the picture between its black bands (first, last; -1: none) */
+static unsigned s_hp_up[2], s_hp_run[2]; static int s_hp_rows[2][2];
+static void hp_uploaded(int b) {
+    if (s_disp_no - s_hp_up[b] > 3) s_hp_run[b] = 0;
+    else if (s_disp_no != s_hp_up[b]) s_hp_run[b]++;
+    s_hp_up[b] = s_disp_no;
+    int top = -1, bot = -1;
+    for (int y = 0; y < 240; y++) {   /* a picture row: brighter than about a quarter on average */
+        const u16 *r = &g_vram[(b * 240 + y) * VRAM_W];
+        int sum = 0;
+        for (int x = 0; x < 640; x++) sum += (r[x] & 31) + ((r[x] >> 5) & 31) + ((r[x] >> 10) & 31);
+        if (sum * 8 > 60 * 640) { if (top < 0) top = y; bot = y; }
+    }
+    s_hp_rows[b][0] = top; s_hp_rows[b][1] = bot;
+}
 /* rows of a 320x240 picture in an 8-bit VRAM slot drawn this display frame (hw_pic_strip), and the
  * last display frame with enough of them: its left / right part's x and texture page, its CLUT */
 static int s_strip_n, s_strip_lx, s_strip_ltp, s_strip_rx = 256, s_strip_rtp, s_strip_clut;
@@ -1333,6 +1398,7 @@ void hw_upload(int x, int y, int w, int h) {
         else if (s_disp_no != s_pic_up[b]) s_pic_run[b]++;
         s_pic_up[b] = s_disp_no;
     }
+    if (x == 0 && w == 640 && h == 240 && (y == 0 || y == 240)) hp_uploaded(y / 240);
     flush();
     Rc r = rc_make(x, y, w, h);
     list_add(&s_dirty, r);
@@ -1505,6 +1571,61 @@ int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
         int b = g_gpu.disp_y / 240;
         if (s_disp_no - s_pic_up[b] <= 4 && s_pic_run[b] >= 2 && s_pic_tex[b]) kind = 0;   /* uploaded */
         else if (s_disp_no - s_strip_disp <= 3) kind = 1;                                     /* rows */
+    }
+    int hb = g_gpu.disp_y / 240;
+    if (!show_vram && g_ws_extra > 0 && s_hpfill_prog && s_hpshow_prog && g_gpu.disp_enabled && g_gpu.disp_x == 0 &&
+        g_gpu.disp_w == 640 && g_gpu.disp_h == 240 && (g_gpu.disp_y == 0 || g_gpu.disp_y == 240) &&
+        s_disp_no - s_hp_up[hb] <= 4 && s_hp_run[hb] >= 2 && s_hp_rows[hb][0] >= 0 &&
+        s_hp_rows[hb][1] - s_hp_rows[hb][0] >= 120) {
+        int S = s_scale, E = g_ws_extra, fw = 320 + 2 * E, tw = (640 + 4 * E) * S, th = 240 * S;
+        if (fw != s_hp_tw) {   /* the fill, native size, stretched (linear) */
+            if (s_hp_fbo) glDeleteFramebuffers(1, &s_hp_fbo);
+            if (s_hp_tex) glDeleteTextures(1, &s_hp_tex);
+            s_hp_tex = make_rgba_target(fw, 240, &s_hp_fbo, 1);
+            s_hp_tw = fw;
+        }
+        if (tw != s_disp_w || th != s_disp_h) {
+            if (s_disp_fbo) glDeleteFramebuffers(1, &s_disp_fbo);
+            if (s_disp) glDeleteTextures(1, &s_disp);
+            s_disp = make_rgba_target(tw, th, &s_disp_fbo, 0);
+            s_disp_w = tw; s_disp_h = th;
+        }
+        glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+        glColorMask(1, 1, 1, 1);
+        sync_native();
+        Vert q[6]; memset(q, 0, sizeof q);
+        float xy[6][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+        for (int i = 0; i < 6; i++) { q[i].x = xy[i][0]; q[i].y = xy[i][1]; }
+        glBindVertexArray(s_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
+        glActiveTexture(GL_TEXTURE0);
+        glBindFramebuffer(GL_FRAMEBUFFER, s_hp_fbo);
+        glViewport(0, 0, fw, 240);
+        glUseProgram(s_hpfill_prog);
+        glBindTexture(GL_TEXTURE_2D, s_scaled);
+        glUniform1i(uh_src, 0);
+        glUniform4i(uh_area, g_gpu.disp_x, g_gpu.disp_y, E, S);
+        glUniform4i(uh_rows, s_hp_rows[hb][0], s_hp_rows[hb][1], 0, 0);
+        draw_verts(q, 6);
+        glBindFramebuffer(GL_FRAMEBUFFER, s_disp_fbo);
+        glViewport(0, 0, tw, th);
+        glUseProgram(s_hpshow_prog);
+        glUniform1i(uh2_src, 0);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, s_hp_tex);
+        glUniform1i(uh2_fill, 1);
+        glActiveTexture(GL_TEXTURE0);
+        glUniform4i(uh2_area, g_gpu.disp_x, g_gpu.disp_y, E, S);
+        glUniform4i(uh2_rows, s_hp_rows[hb][0], s_hp_rows[hb][1], 0, 0);
+        draw_verts(q, 6);
+        glUseProgram(0);
+        glBindVertexArray(0);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        *tex = s_disp; *w = tw; *h = th;
+        s_last_wide = 1;
+        return 1;
     }
     if (!show_vram && g_ws_extra > 0 && g_gpu.disp_enabled && g_gpu.disp_x == 0 && g_gpu.disp_w == 320 && g_gpu.disp_h == 240 &&
         kind >= 0) {

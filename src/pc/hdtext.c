@@ -1345,10 +1345,11 @@ static const struct { u64 img; int w, h, x, y, cw, ch; const char *chars; int vx
 /* the pictures labels are drawn in: a whole upload (the STAY.BIN UI sheet), or a part of a bigger one
  * at its place in VRAM (part: the strategy map's texture page carries the phase banners' words below
  * map tiles that change with the map, so only the words' rows are hashed) */
-static const struct { u64 img; int vx, vy, w, h, part; } LIMGS[] = {
+static const struct { u64 img; int vx, vy, w, h, part, d8; } LIMGS[] = {
     { UI_IMG, 896, 0, 128, 256, 0 },
     { 0x2eccb9ce4a32648bull, 512, 217, 64, 19, 1 },   /* "ORGANIZE PHASE" "ATTACK PHASE": italic, 19 px, right+down shadow */
     { 0x2b5dd4059a8ed9cfull, 896, 256, 61, 56, 0 },   /* the intro's "E3 STAFF" screen: its words (VECS) */
+    { 0x9a3882c4fcb3c4d6ull, 768, 0, 112, 88, 0, 1 },   /* the title's 8-bit pieces: "(c)E3 Staff" on its strip of sky (VECS) */
 };
 #define NLIMG ((int)(sizeof LIMGS / sizeof LIMGS[0]))
 /* size_of: the label set at another's size and weight, on its baseline (the turn banner's figures: at the
@@ -1387,11 +1388,15 @@ static const struct { const char *text; int x, y, w, h, plaque, row, rowy, dx, i
  * pixel wide), white with grey edges on black, palette clut (a grey ramp, 1 the brightest, 15 black).
  * Redrawn whole (entry kind 4): "E3 STAFF" from straight outlines measured on the game's letters
  * (E3_RINGS), the copyright line in Inter (kanji_line_draw), each at the game's ink width and place. */
-static const struct { int im, x, y, w, h; u32 clut; const char *text; } VECS[] = {
+/* An 8-bit picture (d8, LIMGS): the words drawn in it with the sky behind them, light grey with a shadow
+ * one texel right and one row down; box: where the words are. Redrawn there in Inter over the picture's
+ * own texels, the sky where the old letters were filled from around them, in the nearest palette colours. */
+static const struct { int im, x, y, w, h; u32 clut; const char *text; int bx, by, bw, bh; } VECS[] = {
     { 2, 0, 0, 244, 16, 0x7FF8, NULL },
     { 2, 0, 16, 156, 10, 0x7FF8, "Character design" },
     { 2, 0, 32, 164, 9, 0x7FF8, "\xC2\xA9Yukitoshi Hotani" },
     { 2, 0, 48, 208, 8, 0x7FF8, "\xC2\xA9YOUZI KURATI 2000" },
+    { 3, 0, 72, 224, 16, 0x7D28, "\xC2\xA9" "E3 Staff", 70, 3, 80, 10 },   /* the title's, below the castle */
 };
 #define NVEC ((int)(sizeof VECS / sizeof VECS[0]))
 /* "E3 STAFF": each letter's outline (x: texels, y: rows of the picture), holes as rings of the same
@@ -1477,17 +1482,12 @@ float kanji_line_desc(const char *text);
  * ink's left and right, its capitals' top and height (the first letter, or the one after the copyright
  * sign; rows weighted by coverage) */
 typedef struct { int l, r; float top, cap; } LineM;
-static int line_measure(const Ent *e, const float lum[16], LineM *m) {
-    int w = e->sw, h = e->sh, l = w, r = -1;
-    static float c[64 * 256];
-    if (w > 256 || h > 64) return 0;
-    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
-        float v = fminf(1.0f, lum[e->src[j * w + i]] / lum[1]);
-        c[j * w + i] = v;
-        if (v > 0.35f) { if (i < l) l = i; if (i + 1 > r) r = i + 1; }
-    }
+static int line_measure_cov(const float *c, int w, int h, const char *text, LineM *m) {   /* c: w x h, 0..1 */
+    int l = w, r = -1;
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++)
+        if (c[j * w + i] > 0.35f) { if (i < l) l = i; if (i + 1 > r) r = i + 1; }
     if (r <= l) return 0;
-    int a = l, b = l, skip = (unsigned char)VECS[e->def].text[0] == 0xC2;
+    int a = l, b = l, skip = (unsigned char)text[0] == 0xC2;
     for (int pass = 0; pass <= skip; pass++) {
         if (pass) { a = b + 1; while (a < r) { int ink = 0; for (int j = 0; j < h; j++) ink |= c[j * w + a] > 0.35f; if (ink) break; a++; } }
         b = a;
@@ -1506,8 +1506,91 @@ static int line_measure(const Ent *e, const float lum[16], LineM *m) {
     m->l = l; m->r = r; m->cap = cap; m->top = bot + 1 - (1 - mb) - cap;
     return 1;
 }
+static int line_measure(const Ent *e, const float lum[16], LineM *m) {
+    int w = e->sw, h = e->sh;
+    static float c[64 * 256];
+    if (w > 256 || h > 64) return 0;
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) c[j * w + i] = fminf(1.0f, lum[e->src[j * w + i]] / lum[1]);
+    return line_measure_cov(c, w, h, VECS[e->def].text, m);
+}
+/* the words of an 8-bit picture (VECS with a box): light letters (luminance over 50 of 93) with a black
+ * shadow (under 10) on dark sky; drawn again in Inter at the game's capitals and ink width, the shadow
+ * as the game's, the sky under the old letters filled from the sky round them, each HD pixel the nearest
+ * colour of the palette (0 is transparent to the HD text, its colour is taken from the nearest other) */
+static int vec_make8(Ent *e, u8 *px, int K) {
+    const int d = e->def, w = e->sw, h = e->sh, W = w * K, H = h * K;
+    const int x0 = VECS[d].bx, y0 = VECS[d].by, bw = VECS[d].bw, bh = VECS[d].bh;
+    if (x0 < 0 || y0 < 0 || bw <= 0 || bh <= 0 || x0 + bw > w || y0 + bh > h || bw > 256 || bh > 64) return 0;
+    const u32 cl = VECS[d].clut;
+    float pal[256][3];
+    for (int i = 0; i < 256; i++) {
+        u16 c = g_vram[((cl >> 6) & 511) * VRAM_W + (((cl & 63) * 16 + i) & 1023)];
+        pal[i][0] = (float)(c & 31); pal[i][1] = (float)((c >> 5) & 31); pal[i][2] = (float)((c >> 10) & 31);
+    }
+    #define LUM8(i) (pal[i][0] + pal[i][1] + pal[i][2])
+    static float cin[64 * 256]; static u8 kind[64 * 256];   /* the box: letters' coverage; 1 letter, 2 shadow */
+    float ink[3] = { 0 }, shd[3] = { 0 }; int ni = 0, ns = 0;
+    for (int j = 0; j < bh; j++) for (int i = 0; i < bw; i++) {
+        int t = e->src[(y0 + j) * w + x0 + i], k = LUM8(t) > 50 ? 1 : LUM8(t) < 10 ? 2 : 0;
+        kind[j * bw + i] = (u8)k; cin[j * bw + i] = k == 1;
+        for (int c = 0; c < 3; c++) { if (k == 1) ink[c] += pal[t][c]; if (k == 2) shd[c] += pal[t][c]; }
+        ni += k == 1; ns += k == 2;
+    }
+    LineM m;
+    if (!ni || !ns || !line_measure_cov(cin, bw, bh, VECS[d].text, &m)) return 0;
+    for (int c = 0; c < 3; c++) { ink[c] /= (float)ni; shd[c] /= (float)ns; }
+    float cap = fminf(m.cap, (bh - 1.1f - m.top) / (1.0f + kanji_line_desc(VECS[d].text)));   /* (a row for the shadow) */
+    float *cov = (float *)calloc((size_t)W * H, sizeof(float));
+    if (!kanji_line_draw(VECS[d].text, cap * K, (float)(m.r - m.l) * K, W, H, (float)(x0 + m.l) * K, (y0 + m.top + cap) * K, cov)) {
+        free(cov); return 0;
+    }
+    static float sky[64 * 256][3];   /* the box's sky: the old letters and shadow filled from the nearest sky in their row and column */
+    for (int j = 0; j < bh; j++) for (int i = 0; i < bw; i++) {
+        float *o = sky[j * bw + i], wsum = 0;
+        int t = e->src[(y0 + j) * w + x0 + i];
+        if (!kind[j * bw + i]) { for (int c = 0; c < 3; c++) o[c] = pal[t][c]; continue; }
+        o[0] = o[1] = o[2] = 0;
+        static const int dir[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+        for (int q = 0; q < 4; q++) {
+            int ii = i, jj = j, n = 0;
+            do { ii += dir[q][0]; jj += dir[q][1]; n++; } while (ii >= 0 && jj >= 0 && ii < bw && jj < bh && kind[jj * bw + ii]);
+            int u = x0 + ii, v = y0 + jj;
+            if (u < 0 || v < 0 || u >= w || v >= h) continue;
+            int s = e->src[v * w + u];
+            if (LUM8(s) > 50 || LUM8(s) < 10) continue;   /* (a light cloud past the box's edge) */
+            float wt = 1.0f / (float)n;
+            for (int c = 0; c < 3; c++) o[c] += pal[s][c] * wt;
+            wsum += wt;
+        }
+        if (wsum > 0) for (int c = 0; c < 3; c++) o[c] /= wsum;
+        else for (int c = 0; c < 3; c++) o[c] = pal[t][c];
+    }
+    int sub0 = 1;   /* palette 0's colour from the others */
+    float best = 1e9f;
+    for (int i = 1; i < 256; i++) {
+        float dd = 0; for (int c = 0; c < 3; c++) dd += (pal[i][c] - pal[0][c]) * (pal[i][c] - pal[0][c]);
+        if (dd < best) { best = dd; sub0 = i; }
+    }
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        int i = x / K - x0, j = y / K - y0, t = e->src[(y / K) * w + x / K];
+        if (i < 0 || j < 0 || i >= bw || j >= bh) { px[y * W + x] = (u8)(t ? t : sub0); continue; }
+        float a = fminf(1.0f, cov[y * W + x]), s = x >= K && y >= K ? fminf(1.0f, cov[(y - K) * W + x - K]) : 0, col[3];
+        if (a <= 0 && s <= 0 && !kind[j * bw + i]) { px[y * W + x] = (u8)(t ? t : sub0); continue; }   /* the sky as it was */
+        for (int c = 0; c < 3; c++) col[c] = (sky[j * bw + i][c] * (1 - s) + shd[c] * s) * (1 - a) + ink[c] * a;
+        int bi = sub0; float bd = 1e9f;
+        for (int k = 1; k < 256; k++) {
+            float dd = 0; for (int c = 0; c < 3; c++) dd += (pal[k][c] - col[c]) * (pal[k][c] - col[c]);
+            if (dd < bd) { bd = dd; bi = k; }
+        }
+        px[y * W + x] = (u8)bi;
+    }
+    #undef LUM8
+    free(cov);
+    return 1;
+}
 static int vec_make(Ent *e, u8 *px, int K) {
     int d = e->def, W = e->sw * K, H = e->sh * K;
+    if (LIMGS[VECS[d].im].d8) return vec_make8(e, px, K);
     float lum[16];   /* the palette: a grey ramp, or not redrawn */
     for (int i = 0; i < 16; i++) {
         u16 c = g_vram[((VECS[d].clut >> 6) & 511) * VRAM_W + (VECS[d].clut & 63) * 16 + i];
@@ -1526,7 +1609,7 @@ static int vec_make(Ent *e, u8 *px, int K) {
         float cap = 1e9f;
         for (const Ent *q = ent_first(e->img); q; q = q->next_same) {
             LineM mq;
-            if (q->kind != 4 || !VECS[q->def].text || !line_measure(q, lum, &mq)) continue;
+            if (q->kind != 4 || !VECS[q->def].text || LIMGS[VECS[q->def].im].d8 || !line_measure(q, lum, &mq)) continue;
             float fit = (q->sh - 0.1f - mq.top) / (1.0f + kanji_line_desc(VECS[q->def].text));
             cap = fminf(cap, fminf(mq.cap, fit));
         }
@@ -1550,6 +1633,12 @@ static void read_texels(int x, int y, int tx, int ty, int tw, int th, u8 *out) {
     for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) {
         int u = tx + i;
         out[j * tw + i] = (u8)((g_vram[((y + ty + j) & 511) * VRAM_W + ((x + u / 4) & 1023)] >> ((u & 3) * 4)) & 15);
+    }
+}
+static void read_texels8(int x, int y, int tx, int ty, int tw, int th, u8 *out) {   /* 8-bit image at x,y (words) */
+    for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) {
+        int u = tx + i;
+        out[j * tw + i] = (u8)((g_vram[((y + ty + j) & 511) * VRAM_W + ((x + u / 2) & 1023)] >> ((u & 1) * 8)) & 255);
     }
 }
 static void cell_of(const Ent *e, int cx, int cy, int cw, int ch, u8 idx[16 * 24]) {   /* a cell of the area, stride 24 */
@@ -2267,7 +2356,7 @@ static void labels_add(int m, int x, int y) {
     for (int k = 0; k < NVEC; k++) {
         if (VECS[k].im != m) continue;
         Ent *e = ent_add(img, VECS[k].x, VECS[k].y, VECS[k].w, VECS[k].h, 4, k);
-        read_texels(x, y, VECS[k].x, VECS[k].y, VECS[k].w, VECS[k].h, e->src);
+        (LIMGS[m].d8 ? read_texels8 : read_texels)(x, y, VECS[k].x, VECS[k].y, VECS[k].w, VECS[k].h, e->src);
         e->f = (GFont *)calloc(1, sizeof(GFont));
         n++;
     }
@@ -2349,6 +2438,8 @@ void ht_on_upload(int x, int y, int w, int h) {
     if (w <= 0 || h <= 0 || x + w > VRAM_W || y + h > VRAM_H) { reg_drop(x, y, w, h); return; }
     reg_drop(x, y, w, h);
     if (!s_on) return;
+    { static int up = -1; if (up < 0) up = getenv("BRIG_UPTRACE") != NULL;   /* debug: every upload, its place, size, hash */
+      if (up) rt_log("[up] vb=%u %d,%d %dx%d %016llx", g_vblank_count, x, y, w, h, (unsigned long long)fnv_rect(x, y, w, h)); }
     if (is_glyph_cell(w, h) && s_pending && g_vblank_count - s_pending_vb < 2) {
         u64 img = fnv_rect(x, y, w, h);
         if (w * 4 <= 24 && h <= 16) font_seed(gfont(w * 4, h), s_pending, x, y, w, h);
@@ -2446,9 +2537,10 @@ float ht_lay_rise(void) {
 int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {
     (void)clut;
     s_lk = NULL;
-    if (!s_on || !s_nreg || ((tp >> 7) & 3) != 0) return 0;   /* text is 4-bit */
+    const int d8 = (tp >> 7) & 3, tpw = d8 ? 2 : 4;   /* text is 4-bit, or words in an 8-bit picture (VECS) */
+    if (!s_on || !s_nreg || d8 > 1) return 0;
     int bx = (tp & 15) * 64, by = ((tp >> 4) & 1) * 256;
-    int x0 = bx + umin / 4, x1 = bx + umax / 4, y0 = by + vmin, y1 = by + vmax;
+    int x0 = bx + umin / tpw, x1 = bx + umax / tpw, y0 = by + vmin, y1 = by + vmax;
     if (x0 < 0 || y0 < 0 || x0 >= VRAM_W || y0 >= VRAM_H || !s_blk[y0 >> 6][x0 >> 6]) return 0;
     if (s_idx_dirty) idx_build();
     const Region *r = NULL;
@@ -2463,11 +2555,12 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
         }
     }
     if (!r) return 0;
-    int ou = (r->x - bx) * 4, ov = r->y - by;           /* the image's origin in the page, in texels */
+    int ou = (r->x - bx) * tpw, ov = r->y - by;         /* the image's origin in the page, in texels */
     int u0 = umin - ou, v0 = vmin - ov, u1 = umax - ou, v1 = vmax - ov;
     Ent *e = ent_first(r->img);
     for (; e; e = e->next_same) {
         if (!(u0 >= e->sx && u1 < e->sx + e->sw && v0 >= e->sy && v1 < e->sy + e->sh)) continue;
+        if (d8 != (e->kind == 4 && LIMGS[VECS[e->def].im].d8)) continue;
         if (e->kind == 2) {   /* a row's blank cells are not its own (the level-up "+" sits in one: its label) */
             const char *cs = FONT_ROWS[e->def].chars; int cw = FONT_ROWS[e->def].cw, own = 1;
             for (int c = (u0 - e->sx) / cw; c <= (u1 - e->sx) / cw && own; c++) if (cs[c] == ' ') own = 0;
@@ -2475,7 +2568,7 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
         }
         break;
     }
-    if (!e)   /* a label, or a part of one, the game draws with a blank column or row more than its ink ("Mov.",
+    if (!e && !d8)   /* a label, or a part of one, the game draws with a blank column or row more than its ink ("Mov.",
                * "Decide"; "PARTY" of "LEADER|STOCK|PARTY", the ORDER screen's stock view: a column past it) */
         for (e = ent_first(r->img); e; e = e->next_same) {
             if (e->kind != 3 || u1 < e->sx || v1 < e->sy || u0 > e->sx + e->sw - 1 || v0 > e->sy + e->sh - 1) continue;

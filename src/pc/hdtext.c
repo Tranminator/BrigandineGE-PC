@@ -2014,18 +2014,27 @@ static int glyph_matches(const u8 *idx, int cw, int ch, const u8 *hd, int hs, in
         na += a[j][i]; nb += b[j][i];
     }
     if (!na || !nb) return na == nb;
-    /* each mask's pixels that have the other's within one texel (a one-pixel shift is no mismatch) */
-    int ha = 0, hb = 0;
-    for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) {
-        int nearb = 0, neara = 0;
-        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-            int jj = j + dy, ii = i + dx;
-            if (jj < 0 || ii < 0 || jj >= ch || ii >= cw) continue;
-            nearb |= b[jj][ii]; neara |= a[jj][ii];
+    /* each mask's pixels that have the other's within one texel (a one-pixel shift is no mismatch), the
+     * HD glyph moved sideways to where it fits best: the shape is what must match, the place is the
+     * layout's (a font's figures share one width, its '1' drawn in the middle of it; the game's narrow
+     * '1' sits at the cell's left: Noto Sans' '1' stood two texels off and was kept as the game's, at the
+     * game's place, over the HD figures laid beside it: "2|15") */
+    int best = 0;
+    for (int s = -3; s <= 3; s++) {
+        int ha = 0, hb = 0;
+        for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) {
+            int nearb = 0, neara = 0;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                int jj = j + dy, ii = i + dx;
+                if (jj < 0 || jj >= ch) continue;
+                if (ii - s >= 0 && ii - s < cw) nearb |= b[jj][ii - s];
+                if (ii + s >= 0 && ii + s < cw) neara |= a[jj][ii + s];
+            }
+            ha += a[j][i] && nearb; hb += b[j][i] && neara;
         }
-        ha += a[j][i] && nearb; hb += b[j][i] && neara;
+        if (ha + hb > best) best = ha + hb;
     }
-    return (ha + hb) * 100 >= (na + nb) * 70;
+    return best * 100 >= (na + nb) * 70;
 }
 
 /* BRIG_HD_AUDIT: one cell (or a label) of a made entry against the game's: its ink box (every colour)

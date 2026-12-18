@@ -28,6 +28,7 @@
 #include <stdlib.h>
 
 void rt_log(const char *fmt, ...);
+extern u32 g_vblank_count;
 
 int g_hw_on;
 static int s_scale = 1, s_max_scale = 8, s_ready, s_need_resync = 1;
@@ -930,11 +931,15 @@ static void lay_emit_sprites(void) {
     /* two texts on the same row, each in its own palette (the castle screen: its title drawn twice,
      * two strings set letter between letter), sorted by x came out one line of both: a row whose
      * palette changes back and forth many times is laid out one palette after the other. (A word in
-     * another colour inside a sentence changes it twice) */
+     * another colour inside a sentence changes it twice.) So is a row where a letter of one palette
+     * stands less than 3 px after one of another: no two letters of a line are that close, two strings
+     * over each other are (the castle screen keeps the last page's line drawn, unseen, on the next
+     * one's row: its few letters left in the line took their place, "th e ir fate") */
     for (int a = 0, b; a < n; a = b) {
-        int sw = 0;
-        for (b = a + 1; b < n && s_lay[b].y == s_lay[a].y; b++) sw += s_lay[b].clut != s_lay[b - 1].clut;
-        if (sw > 8) qsort(&s_lay[a], (size_t)(b - a), sizeof s_lay[0], lay_cmp_clut);
+        int sw = 0, close = 0;
+        for (b = a + 1; b < n && s_lay[b].y == s_lay[a].y; b++)
+            if (s_lay[b].clut != s_lay[b - 1].clut) { sw++; close |= s_lay[b].x - s_lay[b - 1].x < 3; }
+        if (sw > 8 || close) qsort(&s_lay[a], (size_t)(b - a), sizeof s_lay[0], lay_cmp_clut);
     }
     int sx0 = g_gpu.area_x0, sy0 = g_gpu.area_y0, sx1 = g_gpu.area_x1, sy1 = g_gpu.area_y1, ssm = g_gpu.semi_mode;
     float pen = s_ll.pen, nshift = 0, pshift = 0;   /* pshift: how far the last glyph moved off the game's place */
@@ -1024,6 +1029,11 @@ static void lay_emit_sprites(void) {
             sg[nsg - 1].b = i + 1; sg[nsg - 1].gx1 = L->x + L->gr + 1; sg[nsg - 1].hx1 = pen; sg[nsg - 1].le = k;
         }
         qxs[i] = qx; seg[i] = nsg - 1;
+        {   /* debug: BRIG_LAYTRACE=<vblank>: each glyph laid in that frame */
+            static long lt = -2; if (lt == -2) { const char *e = getenv("BRIG_LAYTRACE"); lt = e ? atol(e) : -1; }
+            if (lt >= 0 && ((long)g_vblank_count == lt || (long)g_vblank_count == lt + 1))
+                rt_log("[lay] y%d x%d w%d clut%04x cls%d ox%.2f adv%.2f gap%d sp%.1f cont%d run%d qx%.2f pen%.2f", L->y, L->x, L->w, L->clut & 0xFFFF, L->cls, L->ox, L->adv, gap, sp, cont, run, qx, pen);
+        }
     }
     /* lines the game centres (the place cards: "Kingdom of Almekia" over "Royal Capital Logres"):
      * laid from the game's first letter, the HD line, narrower or wider than the game's, stood off

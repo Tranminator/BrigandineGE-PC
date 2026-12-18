@@ -410,6 +410,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `BRIG_GPUTIME=1` | Per-second GPU time per frame |
 | `BRIG_HD_TRACE=1` | HD text |
 | `BRIG_UPTRACE=1` | Every VRAM upload (place, size, hash) |
+| `BRIG_LAYTRACE=<vblank>` | Each HD glyph laid out in that frame (place, advance, line decisions) |
 | `BRIG_CDTRACE=1` | CD commands |
 | `BRIG_SNDTRACE=1` | libsnd calls and active SPU voices |
 | `BRIG_BGMTRACE=1` | Songs loaded / sequences playing (which song of SE/BGMSEQ.BIN) |

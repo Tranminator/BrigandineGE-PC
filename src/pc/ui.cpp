@@ -315,7 +315,7 @@ static void tab_controls(void) {
         { "D-pad", "Arrow keys", "D-pad" }, { "Circle (confirm)", "X", "B" }, { "Cross (cancel)", "Z", "A" },
         { "Triangle", "S", "Y" }, { "Square", "A", "X" }, { "L1 / R1", "Q / E", "LB / RB" },
         { "L2 / R2", "1 / 3", "LT / RT" }, { "Start / Select", "Enter / Backspace", "Start / Back" },
-        { "Fast-forward (hold)", "Tab", "" }, { "Quick save / load", "F5 / F9", "Back + LB / RB" }, { "Change save slot", "Left Shift + Left / Right", "Back + D-pad L / R" },
+        { "Fast-forward (on / off, or hold: System tab)", "Tab", "" }, { "Quick save / load", "F5 / F9", "Back + LB / RB" }, { "Change save slot", "Left Shift + Left / Right", "Back + D-pad L / R" },
         { "Screen fit (original / integer / stretch / 1x)", "F3", "" }, { "This window", "F2", "" },
     };
     bool m = g_settings.mouse != 0;
@@ -359,16 +359,28 @@ static void tab_system(void) {
     });
     ImGui::Spacing();
 
+    static const char *ffk_names[] = { "Press to switch on / off", "Hold" };
+    int ffk = g_settings.ff_toggle ? 0 : 1;
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Fast-forward key (Tab)", &ffk, ffk_names, IM_ARRAYSIZE(ffk_names))) g_settings.ff_toggle = ffk == 0;
+    help("ffkey", "Fast-forward key (Tab)", [] {
+        help_point("Press to switch on / off", "Press Tab once: the game runs fast until you press Tab again. "
+                   "\">>\" and the speed show at the top right while it runs.");
+        help_point("Hold", "The game runs fast only while Tab is held down.");
+        help_note("Default: Press to switch on / off. Tab does nothing here while this window is open.");
+    });
+    ImGui::Spacing();
+
     static const char *ff_names[] = { "2x", "3x", "4x", "As fast as it can" };
     int ffi = g_settings.ff_speed >= 2 && g_settings.ff_speed <= 4 ? g_settings.ff_speed - 2 : 3;
     ImGui::SetNextItemWidth(220);
     if (ImGui::Combo("Fast-forward speed", &ffi, ff_names, IM_ARRAYSIZE(ff_names))) g_settings.ff_speed = ffi < 3 ? ffi + 2 : 0;
     help("ffspeed", "Fast-forward speed", [] {
-        help_text("How fast the game runs while you hold Tab.");
+        help_text("How fast the game runs while fast-forward is on (Tab).");
         ImGui::Spacing();
         help_point("2x / 3x / 4x", "That many times the game's own speed, steady.");
         help_point("As fast as it can", "No limit: as fast as your computer runs it (it may vary from screen to screen).");
-        help_note("Default: As fast as it can. Letting go of Tab goes back to the normal speed at once.");
+        help_note("Default: As fast as it can. Turning it off goes back to the normal speed at once.");
     });
     ImGui::Spacing();
 
@@ -672,6 +684,20 @@ static void cursor_overlay(float x, float y) {
     dl->AddPolyline(p, 7, IM_COL32(0, 0, 0, 255), ImDrawFlags_Closed, 1.5f);
 }
 
+/* fast-forward running: ">> 3x" at the top right */
+static void ff_overlay(void) {
+    if (!platform_ff_on()) return;
+    char t[32];
+    if (g_settings.ff_speed >= 2) snprintf(t, sizeof t, ">> %dx", g_settings.ff_speed); else snprintf(t, sizeof t, ">> max");
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10, 10), ImGuiCond_Always, ImVec2(1, 0));
+    ImGui::SetNextWindowBgAlpha(0.55f);
+    ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                          ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##ff", nullptr, fl)) ImGui::TextUnformatted(t);
+    ImGui::End();
+}
+
 static void perf_overlay(void) {
     ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.55f);
@@ -832,11 +858,13 @@ extern "C" void ui_frame(void) {
     bool toast = s_toast[0] && SDL_GetTicks() <= s_toast_until;
     float cx, cy;
     bool cursor = mouse_cursor_pos(&cx, &cy) != 0;
-    if (!s_ready || (!s_open && !g_settings.show_perf && !toast && !cursor)) return;
+    bool ff = platform_ff_on() != 0;
+    if (!s_ready || (!s_open && !g_settings.show_perf && !toast && !cursor && !ff)) return;
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
     if (g_settings.show_perf) perf_overlay();
+    ff_overlay();
     toast_overlay();
     if (cursor) cursor_overlay(cx, cy);
     if (s_open) {

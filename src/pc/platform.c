@@ -326,6 +326,8 @@ static void inject_keys(void) {
 }
 
 /* Decide whether the game frame that starts now should skip rasterising. */
+static int s_ff;                     /* fast-forward running (platform_ff_on) */
+static int s_ff_on;                  /* switched on by a Tab press (ff_toggle) */
 static void decide_frameskip(Uint64 now, Uint64 period) {
     int mode = g_settings.frameskip, skip = 0;
     if (mode == 1) {                                  /* auto: skip while more than a frame late */
@@ -404,6 +406,8 @@ void platform_vblank(void) {
             if (!getenv("BRIG_STATE_DIR")) settings_save();
             ui_toast(names[g_settings.screen_fit]);
         }
+        /* fast-forward on / off (not while F2 is open: the UI takes the key there, Tab moves between its fields) */
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_TAB && g_settings.ff_toggle) s_ff_on ^= 1;
         if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F5) state_request_save(state_slot());
         if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F9) state_request_load(state_slot());
         if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F10 && g_hw_on) {
@@ -477,7 +481,11 @@ void platform_vblank(void) {
     Uint64 now = SDL_GetPerformanceCounter();
     static int ff, fast_env = -1;
     if (fast_env < 0) fast_env = getenv("BRIG_FAST") != NULL;
-    int want_ff = k[SDL_SCANCODE_TAB] || fast_env;
+    /* Tab: a press switches it on / off (F2 "Fast-forward key", ff_toggle: s_ff_on, from the key event), or
+     * it runs while Tab is held */
+    if (!g_settings.ff_toggle) s_ff_on = 0;
+    int want_ff = (g_settings.ff_toggle ? s_ff_on : k[SDL_SCANCODE_TAB]) || fast_env;
+    s_ff = want_ff;
     if (want_ff != ff) { ff = want_ff; vgl_set_vsync(ff ? 0 : g_settings.vsync); if (ff) g_next_frame = now; }
     int n = ff ? g_settings.ff_speed : 1;
     Uint64 step = n >= 2 ? period / (Uint64)n : period;
@@ -496,6 +504,8 @@ void platform_vblank(void) {
     last_wake = SDL_GetPerformanceCounter();
     decide_frameskip(last_wake, period);
 }
+
+int platform_ff_on(void) { return s_ff; }
 
 /* PS1 bits: 0 Select 3 Start 4 Up 5 Right 6 Down 7 Left 8 L2 9 R2 10 L1 11 R1
  *           12 Triangle 13 Circle 14 Cross 15 Square */

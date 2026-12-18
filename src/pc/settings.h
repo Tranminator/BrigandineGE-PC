@@ -6,6 +6,7 @@ typedef struct {
     int frameskip;                /* 0 off, 1 auto, 2..4 = draw 1 of N frames */
     int show_perf;                /* performance overlay */
     int fast_load;                /* 0 = original CD timing, 1 = instant loading */
+    int ff_speed;                 /* fast-forward (hold Tab): 2 / 3 / 4 = that many times the game's speed, 0 = as fast as it can */
     int autosave;                 /* save states at each phase change and battle start */
     int slot;                     /* save slot used by F5 / F9 (1..10) */
     int mouse;                    /* mouse control (1 = on) */

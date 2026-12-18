@@ -359,6 +359,19 @@ static void tab_system(void) {
     });
     ImGui::Spacing();
 
+    static const char *ff_names[] = { "2x", "3x", "4x", "As fast as it can" };
+    int ffi = g_settings.ff_speed >= 2 && g_settings.ff_speed <= 4 ? g_settings.ff_speed - 2 : 3;
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Fast-forward speed", &ffi, ff_names, IM_ARRAYSIZE(ff_names))) g_settings.ff_speed = ffi < 3 ? ffi + 2 : 0;
+    help("ffspeed", "Fast-forward speed", [] {
+        help_text("How fast the game runs while you hold Tab.");
+        ImGui::Spacing();
+        help_point("2x / 3x / 4x", "That many times the game's own speed, steady.");
+        help_point("As fast as it can", "No limit: as fast as your computer runs it (it may vary from screen to screen).");
+        help_note("Default: As fast as it can. Letting go of Tab goes back to the normal speed at once.");
+    });
+    ImGui::Spacing();
+
     bool ntl = g_settings.no_time_limit != 0;
     if (ImGui::Checkbox("No time limit", &ntl)) g_settings.no_time_limit = ntl;
     help("ntl", "No time limit", [] {

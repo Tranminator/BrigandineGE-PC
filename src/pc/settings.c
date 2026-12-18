@@ -40,6 +40,7 @@ void settings_load(void) {
             else if (sscanf(line, "frameskip=%d", &v) == 1) g_settings.frameskip = clamp_range(v, 0, 4);
             else if (sscanf(line, "show_perf=%d", &v) == 1) g_settings.show_perf = v != 0;
             else if (sscanf(line, "fast_load=%d", &v) == 1) g_settings.fast_load = v != 0;
+            else if (sscanf(line, "ff_speed=%d", &v) == 1) g_settings.ff_speed = v == 2 || v == 3 || v == 4 ? v : 0;
             else if (sscanf(line, "autosave=%d", &v) == 1) g_settings.autosave = v != 0;
             else if (sscanf(line, "slot=%d", &v) == 1) g_settings.slot = clamp_range(v, 1, 10);
             else if (sscanf(line, "mouse=%d", &v) == 1) g_settings.mouse = v != 0;
@@ -70,6 +71,7 @@ void settings_load(void) {
     if ((e = getenv("BRIG_VSYNC"))) g_settings.vsync = atoi(e) != 0;
     if ((e = getenv("BRIG_FRAMESKIP"))) g_settings.frameskip = clamp_range(atoi(e), 0, 4);
     if ((e = getenv("BRIG_FAST_LOAD"))) g_settings.fast_load = atoi(e) != 0;
+    if ((e = getenv("BRIG_FF_SPEED"))) { int v = atoi(e); g_settings.ff_speed = v == 2 || v == 3 || v == 4 ? v : 0; }
     if ((e = getenv("BRIG_SCALE"))) g_settings.render_scale = clamp_range(atoi(e), 1, 8);
     if ((e = getenv("BRIG_WIDESCREEN"))) g_settings.widescreen = clamp_range(atoi(e), 0, 2);
     if ((e = getenv("BRIG_HD_TEXT"))) g_settings.hd_text = atoi(e) != 0;
@@ -94,6 +96,7 @@ void settings_save(void) {
                "# fullscreen 0 = window / 1 = fullscreen, window_scale 1-4 = window size in multiples of 320x240, widescreen 0 off / 1 16:9 / 2 16:10\n"
                "vsync=%d\nframeskip=%d\nshow_perf=%d\nrender_scale=%d\nscreen_fit=%d\nfullscreen=%d\nwindow_scale=%d\nwidescreen=%d\n"
                "# system: fast_load 0 = original CD speed / 1 = instant, autosave 0/1, slot = save slot for F5/F9 (1-10), mouse 0/1, mouse_speed 5-200 (%%), mouse_capture 0/1\nfast_load=%d\nautosave=%d\nslot=%d\nmouse=%d\nmouse_speed=%d\nmouse_capture=%d\n"
+               "# ff_speed = fast-forward (hold Tab): 2 / 3 / 4 = times the game's speed, 0 = as fast as it can\nff_speed=%d\n"
                "# disc in the drive at the last session (1 / 2): the next start boots that disc\ndisc=%d\n"
                "# hd_text 0/1 = the game's text drawn with a vector font at the render scale (2x and up)\nhd_text=%d\n"
                "# hd_font = its font: 0 PT Sans Narrow / 1 Noto Sans / 2 Inter\nhd_font=%d\n"
@@ -105,7 +108,7 @@ void settings_save(void) {
                "# rebirth_elixir 0/1 = the item Rebirth Elixir (ITEM menu: a knight's level -1, stats kept), in the game\nrebirth_elixir=%d\n"
                "# rebirth_ai 0/1 = computer kingdoms get Rebirth Elixir from quest 47 too, and use it\nrebirth_ai=%d\n",
             g_settings.bgm, g_settings.sfx, g_settings.movie, g_settings.vsync, g_settings.frameskip, g_settings.show_perf, g_settings.render_scale, g_settings.screen_fit, g_settings.fullscreen, g_settings.window_scale, g_settings.widescreen,
-            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear, g_settings.start_level1, g_settings.special_class_change, g_settings.rebirth_elixir, g_settings.rebirth_ai);
+            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.ff_speed, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear, g_settings.start_level1, g_settings.special_class_change, g_settings.rebirth_elixir, g_settings.rebirth_ai);
     fclose(f);
 }
 

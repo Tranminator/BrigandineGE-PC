@@ -472,17 +472,20 @@ void platform_vblank(void) {
         busy_sum = busy_max = 0; nfr = nskip = 0; stat_t0 = t;
     }
 
-    /* pacing. Hold TAB to fast-forward (or BRIG_FAST=1 for tests). */
-    g_next_frame += period;
-    g_ideal += period;
+    /* pacing. Hold TAB to fast-forward (or BRIG_FAST=1 for tests): F2 "Fast-forward speed" = 2 / 3 / 4
+     * times the game's speed (frames paced at period / n, vsync off), or 0 = no limit */
     Uint64 now = SDL_GetPerformanceCounter();
     static int ff, fast_env = -1;
     if (fast_env < 0) fast_env = getenv("BRIG_FAST") != NULL;
     int want_ff = k[SDL_SCANCODE_TAB] || fast_env;
-    if (want_ff != ff) { ff = want_ff; vgl_set_vsync(ff ? 0 : g_settings.vsync); }
-    if (ff) {
+    if (want_ff != ff) { ff = want_ff; vgl_set_vsync(ff ? 0 : g_settings.vsync); if (ff) g_next_frame = now; }
+    int n = ff ? g_settings.ff_speed : 1;
+    Uint64 step = n >= 2 ? period / (Uint64)n : period;
+    g_next_frame += step;
+    g_ideal += step;
+    if (ff && n < 2) {
         g_next_frame = g_ideal = now;
-    } else if (!g_vsync_clock) {
+    } else if (ff || !g_vsync_clock) {
         if (g_next_frame > now) SDL_Delay((Uint32)((g_next_frame - now) * 1000 / freq));
         else if (now - g_next_frame > freq / 4) g_next_frame = now;
     }

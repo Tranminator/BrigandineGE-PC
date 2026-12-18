@@ -11,6 +11,7 @@ extern "C" void rt_log(const char *fmt, ...);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 extern "C" {
 #include "settings.h"
@@ -65,6 +66,16 @@ extern "C" void ui_init(SDL_Window *win, void *gl_context) {
     ImGui_ImplSDL2_InitForOpenGL(win, gl_context);
     ImGui_ImplOpenGL3_Init("#version 150");
     s_ready = true;
+}
+
+/* s contains t, letters in either case (strcasestr is not on Windows) */
+static bool has_text(const char *s, const char *t) {
+    for (; *s; s++) {
+        size_t i = 0;
+        while (t[i] && s[i] && tolower((unsigned char)s[i]) == tolower((unsigned char)t[i])) i++;
+        if (!t[i]) return true;
+    }
+    return !*t;
 }
 
 extern "C" int ui_is_open(void) { return s_open; }
@@ -734,7 +745,7 @@ static void cheat_rows(const char *id, bool equip, int k, float h) {
         for (int i = 0; i < CHEAT_ITEMS; i++) {
             int t = cheat_item_type(i);
             if ((t == 0) == equip || t < 0) continue;
-            if (equip && filter[0] && !strcasestr(cheat_item_name(i), filter)) continue;
+            if (equip && filter[0] && !has_text(cheat_item_name(i), filter)) continue;
             s_cheat_add[i] = *all;
         }
     }
@@ -749,7 +760,7 @@ static void cheat_rows(const char *id, bool equip, int k, float h) {
             int t = cheat_item_type(i);
             if ((t == 0) == equip || t < 0) continue;
             const char *name = cheat_item_name(i);
-            if (equip && filter[0] && !strcasestr(name, filter)) continue;
+            if (equip && filter[0] && !has_text(name, filter)) continue;
             ImGui::PushID(i);
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(name[0] ? name : "?");

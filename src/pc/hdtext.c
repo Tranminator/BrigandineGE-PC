@@ -1929,7 +1929,7 @@ static void label_group(const Ent *e, LGroup *G) {
     for (int k = 0; k < nw; k++) ws[k] = (iw[k] - G->slant * (G->base - top)) / rw[k];   /* (upright width: less the lean over the letters' height) */
     G->w = medianf(ws, nw) / G->sy;
 }
-static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static double now_ms(void) { return (double)SDL_GetPerformanceCounter() * 1e3 / (double)SDL_GetPerformanceFrequency(); }   /* (clock_gettime is not on Windows) */
 static int label_make(Ent *e, u8 *px, int K) {
     double t0 = TRACE ? now_ms() : 0;
     int W = e->sw, h = e->sh, PW = W * K;

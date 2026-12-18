@@ -40,6 +40,16 @@ if(NOT MSVC)
   target_compile_options(brigandine PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wno-unused-function>)
 endif()
 
+# Windows (MinGW / MSYS2): the C and C++ runtimes linked in, SDL2.dll copied next to the executable,
+# so it runs from Explorer too
+if(WIN32)
+  if(MINGW)
+    target_link_options(brigandine PRIVATE -static-libgcc -static-libstdc++ -static)
+  endif()
+  add_custom_command(TARGET brigandine POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:brigandine>)
+endif()
+
 # Runtime assets (bundled OFL font for the BIOS-font replacement, example shaders) next to the executable
 add_custom_command(TARGET brigandine POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:brigandine>/assets)

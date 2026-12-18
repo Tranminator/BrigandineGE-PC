@@ -15,13 +15,14 @@ No emulator is involved:
 
 **Status:** work in progress, fully playable. Title, menus, story, strategy map, battles, dialogue,
 movies with voice, XA and sequenced music, sound effects with reverb, memory card saves and both discs
-all work natively. Not done yet: long play-through testing, the Windows / Linux builds.
+all work natively on macOS; Linux and Windows builds are new and experimental. Not done yet: long
+play-through testing.
 
 ## Contents
 
 - [Features](#features)
 - [Requirements](#requirements)
-- [Build](#build-macos)
+- [Build](#build)
 - [Run](#run)
 - [Controls](#controls)
 - [Settings (F2)](#settings-f2)
@@ -45,24 +46,48 @@ all work natively. Not done yet: long play-through testing, the Windows / Linux 
 
 - **Your own copy** of *Brigandine: Grand Edition* (PS1, SLPS-02661/02662) as a raw `.bin/.cue`
   (MODE2/2352) image, with the community English translation patch applied. The port is built
-  against the patched EXE (the patch inserts code into it).
-- macOS (Apple Silicon or Intel). The code is portable C + SDL2; Windows / Linux builds are planned.
+  against the patched EXE (the patch inserts code into it); `build.sh` checks it.
+- A computer with OpenGL 3.3:
 
-## Build (macOS)
+| System | Status |
+|---|---|
+| macOS (Apple Silicon or Intel) | Tested, the main platform |
+| Linux (x86-64 or ARM64) | Builds; experimental, please report problems |
+| Windows 10 / 11 (x86-64) | Builds; experimental, please report problems |
+
+## Build
+
+There are no ready-made downloads: the port is made from **your** disc on your computer, because the
+finished program contains the game's code. `build.sh` does every step in one go (extract the disc,
+disassemble, recompile to C, compile). Everything taken from the disc stays in the project folder
+(`extracted/`, `decomp/asm/`, `build/`); do not share it.
+
+**1. Install the tools**
+
+| System | Command |
+|---|---|
+| macOS | Install [Homebrew](https://brew.sh), then `brew install cmake sdl2 python git` |
+| Linux (Debian / Ubuntu) | `sudo apt install build-essential cmake git python3 python3-venv libsdl2-dev` |
+| Linux (Fedora) | `sudo dnf install gcc gcc-c++ cmake git python3 SDL2-devel` |
+| Windows | Install [MSYS2](https://www.msys2.org), open the **MSYS2 MINGW64** shell, then `pacman -S --needed git mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2 mingw-w64-x86_64-python` |
+
+**2. Get the source and your disc in place**
 
 ```sh
-brew install cmake sdl2          # Dear ImGui is fetched automatically by CMake
-python3 -m venv .venv && .venv/bin/pip install splat64[mips] spimdisasm m2c   # analysis tools
-
-# 0) put your disc images in iso/  (e.g. "iso/Disc 1/<disc1>.bin" + .cue)
-# 1) extract the disc once (the recompiler needs the EXE and OVER*.BIN)
-python3 -I tools/extract_disc.py "iso/Disc 1/<disc1>.bin" extracted/disc1
-# 2) disassemble, for function boundaries and names
-(cd decomp && ../.venv/bin/splat split brigandine.yaml && for n in 1 2 3 4 5; do ../.venv/bin/splat split over$n.yaml; done)
-# 3) recompile and build
-python3 -I tools/recomp.py .
-cmake -S . -B build/cmake && cmake --build build/cmake -j8
+git clone https://github.com/Tranminator/BrigandineGE-PC.git
+cd BrigandineGE-PC
+# copy your images to  iso/Disc 1/  (and Disc 2 to  iso/Disc 2/ ), each a .bin with its .cue
 ```
+
+**3. Build** (in the same terminal; on Windows, the MSYS2 MINGW64 shell)
+
+```sh
+./build.sh                         # or:  ./build.sh "path/to/your Disc 1.bin"
+```
+
+The first build takes a few minutes. The program is `build/cmake/brigandine` (Windows:
+`build\cmake\brigandine.exe`, with `SDL2.dll` and `assets\` beside it). After `git pull`, run
+`./build.sh` again to update.
 
 ## Run
 
@@ -141,7 +166,13 @@ More detail: [docs/mouse.md](docs/mouse.md).
 
 Press `F2` (mouse, keyboard or controller). The options in **System** and **Controls** have a **?** button
 that explains them. Settings are saved when the window closes, to
-`~/Library/Application Support/PortGamePC/Brigandine/settings.cfg` (Windows: `%APPDATA%`).
+`settings.cfg` in the data folder:
+
+| System | Data folder (settings, save states, memory cards, shaders) |
+|---|---|
+| macOS | `~/Library/Application Support/PortGamePC/Brigandine/` |
+| Linux | `~/.local/share/PortGamePC/Brigandine/` |
+| Windows | `%APPDATA%\PortGamePC\Brigandine\` |
 
 | Tab | Options |
 |---|---|
@@ -219,7 +250,7 @@ Scanline and CRT shaders are designed around 240 lines and look best at Native. 
 
 **Your own shaders.** Shaders use RetroArch's single-pass `.glsl` format (one file with `VERTEX` /
 `FRAGMENT` sections), so most single-pass shaders from the RetroArch / libretro GLSL collection work as
-they are. Put them in `~/Library/Application Support/PortGamePC/Brigandine/shaders/` (the **Open shaders
+they are. Put them in `shaders/` in the data folder (the **Open shaders
 folder** button) or in `shaders/` next to the executable, then press **Reload**. Multi-pass presets
 (`.glslp`) are not supported yet.
 
@@ -357,7 +388,7 @@ loads instantly, without going back to the title screen.
   Click a slot to select it, or use its Save / Load / Delete buttons.
 - **Autosave** (on by default): 3 rotating slots, written when you finalize the Organize phase, when you
   finalize the Attack phase (new month), and when a battle starts.
-- Files: `~/Library/Application Support/PortGamePC/Brigandine/states/` (`slot1..10.state`,
+- Files: `states/` in the data folder (`slot1..10.state`,
   `auto1..3.state`, about 3.7 MB each). They keep working after a restart, but only with the same disc /
   patch and the same version of the port.
 
@@ -371,8 +402,7 @@ The game saves to virtual memory cards stored as **standard 128 KB raw PS1 card 
 format as ePSXe `.mcr`, DuckStation `.mcd` and RetroArch / Beetle PSX `.srm`, so saves move freely
 between this port and emulators.
 
-- Slot 1: `~/Library/Application Support/PortGamePC/Brigandine/memcard1.mcd`
-  (Windows: `%APPDATA%\PortGamePC\Brigandine\`), created empty the first time the game uses the card.
+- Slot 1: `memcard1.mcd` in the [data folder](#settings-f2), created empty the first time the game uses the card.
 - Slot 2: `memcard2.mcd` in the same folder, used only if you put a card file there.
 - To continue an emulator save, copy its 128 KB card file over `memcard1.mcd` (back yours up first).
 - Every write goes to disk immediately.

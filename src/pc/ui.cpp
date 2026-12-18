@@ -1,6 +1,7 @@
 // Settings window (F2): tabs for Graphics, Sound, Controls, Save, System and Cheats, built with Dear ImGui.
 // Changes apply immediately; closing the window (F2 / Esc / Close) saves settings.cfg.
 #include "ui.h"
+extern "C" void rt_log(const char *fmt, ...);
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_opengl3.h"
@@ -854,7 +855,20 @@ static void tab_cheats(void) {
     ImGui::TextDisabled("adds the amounts to %s's stock (at most %d of an item)", cheat_kingdom_name(k), CHEAT_ITEM_MAX);
 }
 
+/* SDL starts text input with the window: on macOS the window then takes keys as typing, and holding a
+ * letter key (Z = Cross) brings up the system's accent picker over the game. On only while a text box of
+ * the F2 menu has the focus (ImGui's want of last frame). */
+static void text_input_sync(void) {
+    static int on = -1;
+    int want = s_ready && s_open && ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
+    if (want == on) return;
+    if (want) SDL_StartTextInput(); else SDL_StopTextInput();
+    on = want;
+    if (getenv("BRIG_TRACE")) rt_log("[ui] text input %s (SDL: %d)", want ? "on" : "off", (int)SDL_IsTextInputActive());
+}
+
 extern "C" void ui_frame(void) {
+    text_input_sync();
     bool toast = s_toast[0] && SDL_GetTicks() <= s_toast_until;
     float cx, cy;
     bool cursor = mouse_cursor_pos(&cx, &cy) != 0;

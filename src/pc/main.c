@@ -1,11 +1,15 @@
 /* Brigandine GE native port — entry point.
- * usage: brigandine <path to Disc 1 .bin> [Disc 2 .bin]  (Disc 2 is found next to Disc 1 when omitted) */
+ * usage: brigandine <path to Disc 1 .bin> [Disc 2 .bin]  (Disc 2 is found next to Disc 1 when omitted)
+ *        brigandine --version */
 #include "hle.h"
 #include "gpu.h"
 #include "audio.h"
 #include "settings.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <SDL.h>
+#include "version.h"
 
 void f_main_8006C4EC(Ctx *c); /* __SN_ENTRY_POINT */
 
@@ -46,6 +50,9 @@ static int load_exe(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--version")) { printf("%s (%s)\n", BRIG_VERSION, BRIG_VERSION_DATE); return 0; }
+    /* first log line: which build made this log (bug reports come from long-term play) */
+    rt_log("[version] Brigandine GE port %s (%s), %s", BRIG_VERSION, BRIG_VERSION_DATE, SDL_GetPlatform());
     if (getenv("BRIG_KANJI_TEST")) { void kanji_selftest(void); kanji_selftest(); return 0; }   /* debug */
     if (argc < 2) {
         fprintf(stderr, "usage: %s <Brigandine GE Disc 1 .bin> [Disc 2 .bin]\n", argv[0]);

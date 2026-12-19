@@ -33,7 +33,15 @@ list(REMOVE_DUPLICATES GEN_SRC)
 file(GLOB PC_SRC ${CMAKE_SOURCE_DIR}/src/pc/*.c ${CMAKE_SOURCE_DIR}/src/pc/*.cpp)
 
 add_executable(brigandine ${PC_SRC} ${GEN_SRC} ${IMGUI_SRC})
-target_include_directories(brigandine PRIVATE src/pc ${GEN_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_include_directories(brigandine PRIVATE src/pc ${GEN_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
+                           ${CMAKE_BINARY_DIR}/version)
+
+# version.h (git describe + commit date) for the first log line and --version, checked at every build
+add_custom_target(brigandine_version
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/version/version.h
+          -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/version/version.h)
+add_dependencies(brigandine brigandine_version)
 target_link_libraries(brigandine PRIVATE SDL2::SDL2)
 set_source_files_properties(${GEN_SRC} PROPERTIES COMPILE_OPTIONS "-w;-O1")
 if(NOT MSVC)

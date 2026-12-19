@@ -170,6 +170,8 @@ template <class F> static void help(const char *id, const char *title, F body, f
     ImGui::SameLine();
     ImGui::PushID(id);
     if (ImGui::SmallButton("?")) ImGui::OpenPopup("help");
+    static const char *want_help = getenv("BRIG_UI_HELP");   /* debug: BRIG_UI_HELP=<id> opens that "?" once (screenshots) */
+    if (want_help && !strcmp(want_help, id)) { ImGui::OpenPopup("help"); want_help = nullptr; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("About: %s", title);
     ImGui::SetNextWindowSize(ImVec2(width, 0));
     ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
@@ -407,12 +409,12 @@ static void tab_system(void) {
     bool golden = g_settings.golden_brigandine != 0;
     if (ImGui::Checkbox("Brigandine armor", &golden)) g_settings.golden_brigandine = golden;
     help("golden", "Brigandine armor", [] {
-        help_text("A new heavy armor, shown with a gold star before its name.");
+        help_text("A new armor for rulers, shown with a gold star before its name. One in the game.");
         ImGui::Spacing();
         if (ImGui::BeginTable("stats", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 110);
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
-            static const char *rows[][2] = { { "Type", "Heavy armor" }, { "DEF", "+15" }, { "HP", "+15" },
+            static const char *rows[][2] = { { "Type", "Heavy armor; a robe in Leonia, Caerleon" }, { "DEF", "+15" }, { "HP", "+15" },
                                              { "Effect", "Immune to abnormal status" }, { "Movement", "Flies" } };
             for (auto &r : rows) {
                 ImGui::TableNextRow();
@@ -422,8 +424,14 @@ static void tab_system(void) {
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        help_point("In EQUIP", "Taken off and put on like any item, by any knight who may wear heavy armor.");
         help_point("At the start", "Nobody has it.");
+        help_point("Found", "The first kingdom to hold 24 castles, yours or the computer's, gets it: its ruler puts it on at once "
+                   "(what was in that slot goes to the stock). Saves already past 24 castles get nothing.");
+        help_point("In EQUIP", "Taken off and put on like any item, by rulers only.");
+        help_point("Computer", "A computer kingdom with it in stock puts it on its ruler.");
+        help_point("Battle", "Its wearer may drop it when beaten, as the game drops items.");
+        help_point("Kingdom gone", "It goes to the stock of the kingdom that took the last castle.");
+        help_point("Kind", "Heavy armor or robe follows the kingdom holding it, whenever it changes hands.");
         help_note("Off by default. Unticked, it is out of the game: off every knight, out of every stock.");
     });
     ImGui::Spacing();

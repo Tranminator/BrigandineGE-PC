@@ -122,3 +122,5 @@ imm:ov1:0x800CA7D4   # EQUIP / ITEM list of the stock: slti 148, 149 with the ar
 !ov1:0x800C8FC4  # strategy: ITEM menu (use an item), per frame: Rebirth Elixir's effect after the game's (items.c)
 !ov1:0x800D6918  # strategy: a computer's Organize, its item use (stat items 0..6): then Rebirth Elixir on its highest-level knight (items.c)
 !ov1:0x800CBDB0  # strategy: CLASS window on a knight of class 103-106 (King, Mad Tyrant, Killer Doll, Blade Master) takes the knight way (classchg.c)
+!0x8002A4C0      # a castle changes hands (taker gp+2356): Brigandine at 24 castles, from a kingdom that is gone (items.c)
+!ov1:0x800D6DE0  # computer Organize, equip step (kingdom D_800A6978): its ruler puts Brigandine on (items.c)

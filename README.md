@@ -294,7 +294,12 @@ game's data in memory card saves). Unticked, an item is taken out of the game.
 Riders); its description reads "Status immune, Flying".
 - Heavy armor, or a robe in the kingdoms whose rulers wear robes (Leonia, Caerleon).
 - Only rulers may wear it, and there is only one in the game. Nobody has it at the start.
-- EQUIP takes it off into the kingdom's stock and puts it on like any item.
+- The first kingdom to hold 24 castles, yours or the computer's, gets it: its ruler puts it on at once
+  (what was in that slot goes to the stock). Saves already past 24 castles get nothing.
+- EQUIP takes it off into the kingdom's stock and puts it on like any item. A computer kingdom with it in
+  stock puts it on its ruler.
+- Its wearer may drop it when beaten in battle, as the game drops items. When its kingdom is gone, it goes
+  to the stock of the kingdom that took the last castle. Heavy armor or robe follows each new holder.
 
 **★Rebirth Elixir**: used from the ITEM menu on a knight.
 - The knight's level goes down by one. HP, MP, STR, INT, AGI and Rune Power stay, so later level-ups add
@@ -479,6 +484,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `BRIG_MEMCARD1=<file>` | Memory card file |
 | `BRIG_WINDOW=WxH` | Window size |
 | `BRIG_UI_TAB=<0-5>` | Settings tab to open |
+| `BRIG_UI_HELP=<id>` | Open one "?" help popup (e.g. `golden`, `rebirth_ai`) |
 | `BRIG_FAST=1` | Unthrottled |
 | `BRIG_SLOW_MS=<n>` | Simulate a slow machine |
 | `BRIG_SKIP_MOVIES=1` | Skip movies |

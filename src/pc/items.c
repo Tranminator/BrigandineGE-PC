@@ -249,13 +249,13 @@ int items_exclusive_give(int ruler, int i, int n, int max) {
 
 static const char *knight_name(u32 k) { return (const char *)ram_ptr(rd32(k)); }
 
-/* on knight k (its armor / accessory slot; what was there goes to Iscalio's stock) */
-static void put_on(u32 k) {
+/* on knight k (its armor / accessory slot; what was there goes to kingdom r's stock) */
+static void put_on(u32 k, int r) {
     u8 b = rd8(k + ARMOR);
     if (b != EMPTY && b < GAME_COUNT) {
-        u32 c = RULERS + ISCALIO * RULER_SIZE + 8 + b;
+        u32 c = RULERS + (u32)r * RULER_SIZE + 8 + b;
         if (rd8(c) < 99) wr8(c, rd8(c) + 1);
-        if (trace()) rt_log("[items] item %u back to Iscalio's stock", b);
+        if (trace()) rt_log("[items] item %u back to kingdom %d's stock", b, r);
     }
     wr8(k + ARMOR, GOLDEN_ID);
     if (trace()) rt_log("[items] %s put on %s (slot was %02X)", GOLDEN_NAME, knight_name(k), b);
@@ -280,9 +280,9 @@ static void ruler_gear(void) {
 
 /* Heavy armor or robe: the armor takes the kind its holder's ruler wears - a robe in Leonia (Lyonesse,
  * Queen: a Saint's gear) and Caerleon (Cai, Runeweaver: a Rune Caster's), heavy armor in the other four
- * (user, 2026-12-17). The holder: the kingdom of the knight who wears it (the owner of his castle,
- * knight +36; castle +9), else the kingdom with it in stock; neither (the EQUIP screen holding it in its
- * own copy): as it was. Kingdoms (the ruler blocks, in the game's order): 0 Almekia (Lance),
+ * (user, 2026-12-17). The holder: the kingdom of the knight who wears it (knight +32; not the owner
+ * of his castle +36, which in a battle is the castle he attacks), else the kingdom with it in stock;
+ * neither (the EQUIP screen holding it in its own copy): as it was. Kingdoms (the ruler blocks, in the game's order): 0 Almekia (Lance),
  * 1 Norgard (Vaynard), 2 Leonia (Lyonesse), 3 Caerleon (Cai), 4 Iscalio (Dryst), 5 Esgares (Zemeckis) */
 #define CASTLES      0x80096760u
 #define CASTLE_SIZE  28
@@ -319,8 +319,7 @@ void items_vblank(void) {
         if (rd8(k + WEAPON) == GOLDEN_ID) wr8(k + WEAPON, EMPTY);       /* (never a weapon) */
         if (rd8(k + ARMOR) != GOLDEN_ID) continue;
         if (on) {
-            u8 c = rd8(k + 36);
-            if (holder < 0 && c < CASTLE_COUNT) holder = rd8(CASTLES + c * CASTLE_SIZE + CASTLE_OWNER);
+            if (holder < 0 && rd8(k + 32) < 6) holder = rd8(k + 32);
             worn++; continue;
         }
         wr8(k + ARMOR, EMPTY);
@@ -339,7 +338,7 @@ void items_vblank(void) {
     if (!k || worn || stocked) { nowhere = 0; return; }
     if (++nowhere < 3) return;
     nowhere = 0;
-    put_on(k);
+    put_on(k, ISCALIO);
 }
 
 /* the card save: after the game's data, at the file's end, the counts of the new items (stars.c calls
@@ -640,6 +639,86 @@ int hook_f_ov1_800D6918(Ctx *c) {
     wr8(st, (u8)(rd8(st) - 1));
     if (trace()) rt_log("[items] kingdom %d (computer) uses %s, %u left:", r, REBIRTH_NAME, rd8(st));
     level_down(best);
+    return 1;
+}
+
+/* Where Brigandine comes from (user's scenario, 2026-12-19): the first kingdom, the player's or the
+ * computer's, to hold 24 castles gets it, on its ruler at once (what the ruler had in the armor /
+ * accessory slot goes to the stock). The game has no event at 24 castles (the story ones, ov1 800BD620,
+ * are at 4..22, 26 and 29). Only while the F2 box is ticked, and only if no Brigandine is anywhere yet:
+ * one in the game, ever. Saves already past 24 get nothing.
+ * Castles change hands in main 8002A4C0 (castle gp+2500, taker gp+2356; the castle's old owner loses
+ * one, the taker gains one). A kingdom left with none is gone: ruler block +7 = 0xFF, and main 8002AC44
+ * sends its knights away (+38 bit 0 cleared) with their gear still on them; its stock stays where it
+ * is. A Brigandine there, worn or in the stock, goes to the taker's stock.
+ * A computer kingdom with it in stock puts it on its ruler: after the game's own equip step of a
+ * computer's Organize (ov1 800D6DE0, kingdom D_800A6978), which only knows ids 12..147. Battle drops are
+ * the game's (main 80037BF4). Its kind follows the holder: golden_kind. */
+#define TAKER        0x800A68FCu                    /* gp+2356 */
+#define TAKEN        0x800A698Cu                    /* gp+2500 */
+#define GOLDEN_AT    24
+#define RULER_BIT_K  0x80u
+static int kingdom_state(int r) { return rd8(RULERS + (u32)r * RULER_SIZE + 7); }   /* 0 computer, 1 player, 0xFF gone */
+static int castles_of(int r) { return rd8(RULERS + (u32)r * RULER_SIZE + 156); }
+static u32 ruler_of(int r) {
+    for (int i = 0; i < KNIGHT_COUNT; i++) {
+        u32 k = KNIGHTS + (u32)i * KNIGHT_SIZE;
+        if ((rd16(k + 38) & (RULER_BIT_K | IN_SERVICE)) == (RULER_BIT_K | IN_SERVICE) && rd8(k + 32) == r) return k;
+    }
+    return 0;
+}
+static void golden_to_stock(int r, const char *why) {
+    if (rd8(STOCK + r) < 99) wr8(STOCK + r, (u8)(rd8(STOCK + r) + 1));
+    rt_log("[items] %s to kingdom %d's stock (%s)", GOLDEN_NAME, r, why);
+}
+void f_main_8002A4C0(Ctx *c);
+int hook_f_main_8002A4C0(Ctx *c) {
+    static int inside;
+    if (inside) return 0;
+    int taker = (int)rd32(TAKER), castle = (int)rd32(TAKEN);
+    int ok = g_settings.golden_brigandine && taker >= 0 && taker < 6 && castle >= 0 && castle < CASTLE_COUNT;
+    int from = ok ? rd8(CASTLES + (u32)castle * CASTLE_SIZE + CASTLE_OWNER) : -1;
+    int had = ok ? castles_of(taker) : 0, alive = from >= 0 && from < 6 && kingdom_state(from) != 0xFF;
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_main_8002A4C0(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    if (trace() && ok) rt_log("[items] castle %d: kingdom %d -> %d (%d castles; kingdom %d: %d%s)", castle, from, taker,
+                              castles_of(taker), from, from >= 0 && from < 6 ? castles_of(from) : -1,
+                              alive && kingdom_state(from) == 0xFF ? ", gone" : "");
+    if (!ok || rd32(TABLE + GOLDEN_ID * ITEM_SIZE) != NAMES) return 1;
+    if (alive && kingdom_state(from) == 0xFF) {     /* gone: its Brigandine to the taker */
+        int n = rd8(STOCK + from);
+        if (n) { wr8(STOCK + from, 0); while (n--) golden_to_stock(taker, "the kingdom it took held it in stock"); }
+        for (int i = 0; i < KNIGHT_COUNT; i++) {
+            u32 k = KNIGHTS + (u32)i * KNIGHT_SIZE;
+            if (rd8(k + ARMOR) != GOLDEN_ID || (rd16(k + 38) & IN_SERVICE)) continue;
+            wr8(k + ARMOR, EMPTY);
+            golden_to_stock(taker, knight_name(k));
+        }
+    }
+    if (had < GOLDEN_AT && castles_of(taker) >= GOLDEN_AT && !golden_anywhere()) {
+        u32 k = ruler_of(taker);
+        rt_log("[items] kingdom %d holds %d castles first: %s for its ruler", taker, castles_of(taker), GOLDEN_NAME);
+        if (k) put_on(k, taker); else golden_to_stock(taker, "no ruler in service");
+    }
+    return 1;
+}
+
+void f_ov1_800D6DE0(Ctx *c);
+int hook_f_ov1_800D6DE0(Ctx *c) {
+    static int inside;
+    if (inside) return 0;
+    u32 sp = c->r[29], ra = c->r[31];
+    inside = 1; f_ov1_800D6DE0(c); inside = 0;
+    c->r[29] = sp; c->r[31] = ra;
+    int r = (int)rd32(AI_KINGDOM);
+    if (!g_settings.golden_brigandine || r < 0 || r >= 6 || kingdom_state(r) != 0 || !rd8(STOCK + r)) return 1;
+    if (rd32(TABLE + GOLDEN_ID * ITEM_SIZE) != NAMES) return 1;
+    u32 k = ruler_of(r);
+    if (!k) return 1;
+    wr8(STOCK + r, (u8)(rd8(STOCK + r) - 1));
+    if (trace()) rt_log("[items] kingdom %d (computer) equips its ruler:", r);
+    put_on(k, r);
     return 1;
 }
 

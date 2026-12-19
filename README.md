@@ -268,8 +268,8 @@ In `F2` → **System** (starred monsters are always on). Each option changes the
 | Option | Default | What it does |
 |---|---|---|
 | No time limit | On | The campaign has no deadline |
-| Brigandine armor | Off | A new armor for rulers |
-| Rebirth Elixir | Off | A new item: a knight's level goes down by one |
+| Brigandine armor | Off | A new armor for rulers: the first kingdom to hold 24 castles gets it |
+| Rebirth Elixir | Off | A new item: a knight's level goes down by one (**Computer too**: the computer uses it as well) |
 | Special classes: base class equipment | On | The one-knight classes wear a base class's equipment |
 | Rulers start at level 1 | Off | Your ruler and lieutenant start at level 1 in a new game |
 | Special classes change class | Off | Your special knights may take base classes |
@@ -463,7 +463,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `BRIG_TEXTTRACE=1` | The game's string draws |
 | `BRIG_STAR_TRACE=1` | Summon ratings, starred level-ups, star lists saved / loaded |
 | `BRIG_TIMELIMIT_TRACE=1` | Turns left and each turn |
-| `BRIG_ITEMS_TRACE=1` | New items (table, put on / taken off, stock in card saves, flying units; 2 = every battle unit) |
+| `BRIG_ITEMS_TRACE=1` | New items (table, put on / taken off, stock in card saves, flying units, castles changing hands, the computer's Elixir choice; 2 = every battle unit) |
 | `BRIG_STARTLV_TRACE=1` | SELECT RULER seen, each knight brought to level 1 |
 | `BRIG_CLASSCHG_TRACE=1` | CLASS lists of the special knights, special classes put on |
 | **Capture** | |

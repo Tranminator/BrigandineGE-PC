@@ -47,6 +47,7 @@ extern "C" void ui_init(SDL_Window *win, void *gl_context) {
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;                                   // no imgui.ini next to the game
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.ConfigNavSwapGamepadButtons = true;                      // B confirms, A goes back: as in the game (Circle / Cross)
     ImGui::StyleColorsDark();
     ImGuiStyle &st = ImGui::GetStyle();
     st.WindowRounding = 8; st.FrameRounding = 4; st.TabRounding = 4; st.GrabRounding = 4;
@@ -331,6 +332,7 @@ static void tab_controls(void) {
         { "L2 / R2", "1 / 3", "LT / RT" }, { "Start / Select", "Enter / Backspace", "Start / Back" },
         { "Fast-forward (on / off, or hold: System tab)", "Tab", "" }, { "Quick save / load", "F5 / F9", "Back + LB / RB" }, { "Change save slot", "Left Shift + Left / Right", "Back + D-pad L / R" },
         { "Screen fit (original / integer / stretch / 1x)", "F3", "" }, { "This window", "F2", "" },
+        { "This window: confirm / back", "Enter / Esc", "B / A (as in the game)" },
     };
     bool m = g_settings.mouse != 0;
     if (ImGui::Checkbox("Mouse control", &m)) g_settings.mouse = m;

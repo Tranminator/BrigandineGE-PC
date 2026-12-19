@@ -172,7 +172,7 @@ More detail: [docs/mouse.md](docs/mouse.md).
 ## Settings (F2)
 
 Press `F2` (mouse, keyboard or controller). The options in **System** and **Controls** have a **?** button
-that explains them. Settings are saved when the window closes, to
+that explains them. With a controller, B confirms and A goes back, as in the game. Settings are saved when the window closes, to
 `settings.cfg` in the data folder:
 
 | System | Data folder (settings, save states, memory cards, shaders) |

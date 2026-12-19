@@ -96,6 +96,12 @@ The first build takes a few minutes. The program is `build/cmake/brigandine` (Wi
 ./build/cmake/brigandine "<disc1>.bin" "<disc2>.bin"      # or name both explicitly
 ```
 
+**macOS app.** `tools/make_mac_app.sh` makes `~/Applications/Brigandine.app`: double-click to play, or keep
+it in the Dock. The app has its own copy of the game, fonts and SDL, so rebuilding the project does not
+change it; run the script again to update it. The discs stay in `iso/` (or give another folder:
+`tools/make_mac_app.sh build/cmake <disc folder>`). Saves and settings are shared with terminal runs, and
+the app keeps the log of its last two runs there (`last-run.log`, `previous-run.log`).
+
 **Disc swap.** Some story movies are on Disc 2. Where the console would stop on "Insert disk 2", the port
 puts the other disc in the drive itself and the game goes straight on, with only a small "Disc 2" note.
 
@@ -419,6 +425,7 @@ between this port and emulators.
 | `decomp/` | splat configs, symbols, struct headers, first hand-decompiled C |
 | `docs/` | Plan, disc layout, mouse, gameplay option notes |
 | `tools/seq_render.c` | Offline renderer for the game's music (A/B against recordings) |
+| `tools/make_mac_app.sh` | Makes Brigandine.app (macOS, double-click to play) from a build |
 | `tools/hd_regress.py` | Compares two builds on the same scenes (renderer / HD text changes) |
 
 `F10` (hardware renderer only) writes renderer diagnostics to `<pref>/debug/` (scaled vs software VRAM

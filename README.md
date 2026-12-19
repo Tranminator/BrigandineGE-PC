@@ -94,6 +94,7 @@ The first build takes a few minutes. The program is `build/cmake/brigandine` (Wi
 ```sh
 ./build/cmake/brigandine "iso/Disc 1/<disc1>.bin"        # Disc 2 is found in "iso/Disc 2/"
 ./build/cmake/brigandine "<disc1>.bin" "<disc2>.bin"      # or name both explicitly
+./build/cmake/brigandine --version                        # the build (also the first line of the log)
 ```
 
 **macOS app.** `tools/make_mac_app.sh` makes `~/Applications/Brigandine.app`: double-click to play, or keep

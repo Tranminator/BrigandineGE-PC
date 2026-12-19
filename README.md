@@ -302,7 +302,9 @@ Riders); its description reads "Status immune, Flying".
 - On a monster, or a knight at level 1, it does nothing and goes back to the stock.
 - The quest "The Stone Face 2" gives one.
 - **Computer too** (beside it, off by default): a computer knight back from that quest brings one to its
-  kingdom, and each Organize turn a computer kingdom with one in stock uses it on its highest-level knight.
+  kingdom, and each Organize turn a computer kingdom with one in stock uses it on its highest-level knight,
+  skipping knights whose STR, INT and AGI are all at 200 (the cap: more levels would add only HP, MP and
+  Rune Power). With nobody left, it keeps the Elixir for later.
 </details>
 
 <details>

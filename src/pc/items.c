@@ -604,9 +604,14 @@ int hook_f_ov1_800C8FC4(Ctx *c) {
  * level (the first of them; a knight at the cap, level 30, gains nothing more by levelling, so it goes
  * first). The game's own item use, ov1 800D6918 (one step of a computer's Organize, kingdom
  * D_800A6978), only knows the stat items 0..6; after it, here: a knight in service (+38 bit 0) in a
- * castle the kingdom owns (knight +36, castle +9), at level 2 or more. */
+ * castle the kingdom owns (knight +36, castle +9), at level 2 or more, with STR, INT or AGI (+12/13/14)
+ * still under 200, the cap a level-up stops them at (main 800358A4): with all three there, more
+ * levels only add HP, MP and Rune Power, so the Elixir would be wasted (user, 2026-12-19). With no
+ * such knight the kingdom keeps it for a later turn. */
 #define AI_KINGDOM   0x800A6978u
 #define IN_SERVICE   0x01u
+#define STAT_CAP     200
+static int stats_maxed(u32 k) { return rd8(k + 12) >= STAT_CAP && rd8(k + 13) >= STAT_CAP && rd8(k + 14) >= STAT_CAP; }
 void f_ov1_800D6918(Ctx *c);
 int hook_f_ov1_800D6918(Ctx *c) {
     static int inside;
@@ -625,6 +630,10 @@ int hook_f_ov1_800D6918(Ctx *c) {
         int cs = rd8(k + 36);
         if (!(rd16(k + 38) & IN_SERVICE) || cs >= CASTLE_COUNT ||
             rd8(CASTLES + (u32)cs * CASTLE_SIZE + CASTLE_OWNER) != r || rd8(k + 5) < 2) continue;
+        if (stats_maxed(k)) {
+            if (trace()) rt_log("[items] kingdom %d (computer): %s (knight %d, level %d) skipped, STR/INT/AGI at %d", r, knight_name(k), i, rd8(k + 5), STAT_CAP);
+            continue;
+        }
         if (!best || rd8(k + 5) > rd8(best + 5)) best = k;
     }
     if (!best) return 1;

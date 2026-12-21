@@ -183,7 +183,7 @@ that explains them. With a controller, B confirms and A goes back, as in the gam
 
 | Tab | Options |
 |---|---|
-| **Graphics** | VSync, Frame skip, Display (window / fullscreen), Window size (1x–4x), Widescreen, Screen fit, Internal resolution, HD text and its font, Shader, performance overlay |
+| **Graphics** | VSync, Frame skip, Display (window / fullscreen), Window size (1x–4x), Widescreen, Screen fit, Internal resolution, HD text and its font, HD portraits, Shader, performance overlay |
 | **Sound** | Music 30%, Sound effects 100%, Movies 50% by default (the music level matches the emulator balance between music and menu sounds) |
 | **Controls** | Mouse control, game pointer, pointer speed; key and controller reference |
 | **Save** | The 10 save slots and the Autosave switch |
@@ -226,6 +226,21 @@ the interface art ("Hp.", "EXPERT!", "Item", "Status"…), and the intro's "E3 S
   pixels. Sprites, portraits and maps keep their original pixels.
 - Font (`F2` → Graphics → HD text font, `hd_font=` in settings.cfg): **PT Sans Narrow** (default, narrow
   like the game's letters), **Noto Sans** or **Inter**.
+
+### HD portraits
+
+At 2x and up, the knight and monster portraits can be drawn from large redrawn images instead of the
+game's small ones (`F2` → Graphics → **HD portraits**, on by default, `hd_portraits=` in settings.cfg).
+The images are not part of this repository: you supply them.
+
+- Put them in `hd/portraits/` inside the data folder (above), one PNG per portrait named `000.png` to
+  `211.png`, numbered in the order of the 212 images in `ETC/FACE.BIN`. Any size with the portrait's
+  aspect works; they are shrunk to the internal resolution when first shown.
+- A black background joined to the image's edge becomes transparent, as in the game.
+- Place, size, cropping and colours (fades, tints) stay the game's: the portrait is recognised by its
+  pixels when the game loads it, and its draws sample the HD image instead.
+- Portraits without an image keep the game's pixels. `F2` → Graphics → `?` next to the box shows the folder
+  and how many images it found.
 
 ### Widescreen
 
@@ -428,7 +443,7 @@ between this port and emulators.
 | Path | What |
 |---|---|
 | `tools/recomp.py` | MIPS → C recompiler (function discovery, jump tables, patch trampolines, overlays) |
-| `src/pc/` | Runtime (`rt.c`), fallback interpreter (`interp.c`), GTE (`gte.c`), software GPU (`gpu.c`), hardware renderer (`gpu_hw.c`), HD text (`hdtext.c`), audio mixer + XA-ADPCM (`audio.c`), SPU synth + VAB/SEQ player + reverb (`spu.c`), STR movie player (`movie.c`) + MDEC decoder (`mdec.c`), HLE (`hle_*.c`), SDL (`platform.c`), settings window (`ui.cpp`) |
+| `src/pc/` | Runtime (`rt.c`), fallback interpreter (`interp.c`), GTE (`gte.c`), software GPU (`gpu.c`), hardware renderer (`gpu_hw.c`), HD text (`hdtext.c`), HD portraits (`portraits.c`), audio mixer + XA-ADPCM (`audio.c`), SPU synth + VAB/SEQ player + reverb (`spu.c`), STR movie player (`movie.c`) + MDEC decoder (`mdec.c`), HLE (`hle_*.c`), SDL (`platform.c`), settings window (`ui.cpp`) |
 | `src/pc/hle_list.txt` | Which PsyQ / game functions are replaced natively |
 | `decomp/` | splat configs, symbols, struct headers, first hand-decompiled C |
 | `docs/` | Plan, disc layout, mouse, gameplay option notes |
@@ -443,7 +458,8 @@ images) and `states/debug.state` (`BRIG_DEBUG_DIR` overrides the folder).
 
 Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (percent), `BRIG_VSYNC`
 (0/1), `BRIG_FRAMESKIP` (0–4), `BRIG_FAST_LOAD` (0/1), `BRIG_SCALE` (1–8, internal resolution),
-`BRIG_FF_SPEED` (2/3/4, 0 = unlimited), `BRIG_SHADER=<name>`, `BRIG_SHADER_CFG=<file>`.
+`BRIG_FF_SPEED` (2/3/4, 0 = unlimited), `BRIG_SHADER=<name>`, `BRIG_SHADER_CFG=<file>`, `BRIG_HD_PORTRAIT`
+(0/1), `BRIG_HD_PORTRAITS=<folder>` (where the HD portraits are read from).
 
 <details>
 <summary><b>Debug and test variables</b></summary>
@@ -454,6 +470,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `BRIG_TRACE=1` | Per-second GPU and fps stats |
 | `BRIG_GPUTIME=1` | Per-second GPU time per frame |
 | `BRIG_HD_TRACE=1` | HD text |
+| `BRIG_PT_TRACE=1` | HD portraits (recognised, read, overwritten) |
 | `BRIG_UPTRACE=1` | Every VRAM upload (place, size, hash) |
 | `BRIG_LAYTRACE=<vblank>` | Each HD glyph laid out in that frame (place, advance, line decisions) |
 | `BRIG_CDTRACE=1` | CD commands |
@@ -510,7 +527,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `assets/fonts/NotoSans-*.ttf` | Noto Sans, © The Noto Project Authors. Optional HD text font | SIL OFL 1.1 (`OFL-NotoSans.txt`) |
 | `assets/fonts/Inter-*.ttf` | Inter, © The Inter Project Authors. Optional HD text font, intro credits | SIL OFL 1.1 (`OFL-Inter.txt`) |
 
-Dear ImGui (MIT) is fetched by CMake at build time.
+Dear ImGui (MIT) and stb_image (public domain / MIT) are fetched by CMake at build time.
 
 ## License
 

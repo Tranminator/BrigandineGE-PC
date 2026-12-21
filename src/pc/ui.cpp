@@ -16,6 +16,7 @@ extern "C" void rt_log(const char *fmt, ...);
 extern "C" {
 #include "settings.h"
 #include "hdtext.h"
+#include "portraits.h"
 #include "state.h"
 #include "cheats.h"
 void platform_apply_video(void);
@@ -269,6 +270,26 @@ static void tab_graphics(void) {
                  "resolution instead of the dot font: same layout and colours. Text already on screen changes the next "
                  "time it is drawn. (%s)", st);
         hint(msg);
+
+        ImGui::Spacing();
+        ImGui::BeginDisabled(cur_s < 2);
+        bool hp = g_settings.hd_portraits != 0;
+        if (ImGui::Checkbox("HD portraits", &hp)) { g_settings.hd_portraits = hp; settings_apply(); }
+        ImGui::EndDisabled();
+        static int pt_have = -1; static Uint32 pt_when;      /* the folder is counted at most every 2 s */
+        if (pt_have < 0 || SDL_GetTicks() - pt_when > 2000) { pt_count(&pt_have); pt_when = SDL_GetTicks(); }
+        int pt_all = pt_count(nullptr);
+        help("portraits", "HD portraits", [pt_all] {
+            help_text("Knight and monster portraits are drawn from large redrawn images instead of the "
+                      "game's small ones: same place, size and colours, including fades.");
+            help_point("Where the images go", pt_dir());
+            char t[160];
+            snprintf(t, sizeof t, "%d of %d portraits have an image there (NNN.png, 000 to %03d, numbered as in "
+                     "ETC/FACE.BIN). Portraits without one keep the game's pixels.", pt_have, pt_all, pt_all - 1);
+            help_point("Found", t);
+            help_note("Needs Internal resolution 2x or more. The images are not part of the game or of this "
+                      "port: you supply them.");
+        });
     }
 
     ImGui::SeparatorText("Shader");

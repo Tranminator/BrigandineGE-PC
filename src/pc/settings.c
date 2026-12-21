@@ -4,6 +4,7 @@
  * Priority: environment variable (BRIG_BGM_VOLUME / BRIG_SFX_VOLUME / BRIG_MOVIE_VOLUME) > file > default. */
 #include "settings.h"
 #include "hdtext.h"
+#include "portraits.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +15,7 @@ Settings g_settings = {
     .bgm = 30, .sfx = 100, .movie = 50, .vsync = 1, .frameskip = 0, .show_perf = 0, .fast_load = 0,
     .ff_toggle = 1, .ff_speed = 0,
     .autosave = 1, .slot = 1, .mouse = 1, .mouse_speed = 50, .mouse_capture = 1, .render_scale = 1, .disc = 1,
-    .screen_fit = 0, .fullscreen = 0, .window_scale = 3, .widescreen = 0, .hd_text = 1, .hd_font = 0,
+    .screen_fit = 0, .fullscreen = 0, .window_scale = 3, .widescreen = 0, .hd_text = 1, .hd_font = 0, .hd_portraits = 1,
     .no_time_limit = 1, .golden_brigandine = 0, .ruler_gear = 1, .start_level1 = 0, .special_class_change = 0,
     .rebirth_elixir = 0, .rebirth_ai = 0,
 };   /* BGM 30% matches the emulator balance (user-tested); movies 50% (user choice) */
@@ -31,6 +32,7 @@ void settings_apply(void) {
     g_movie_gain = g_settings.movie / 100.0f;
     ht_configure(g_settings.hd_text);
     ht_set_font(g_settings.hd_font);
+    pt_configure(g_settings.hd_portraits);
 }
 
 void settings_load(void) {
@@ -63,6 +65,7 @@ void settings_load(void) {
             else if (sscanf(line, "widescreen=%d", &v) == 1) g_settings.widescreen = clamp_range(v, 0, 2);
             else if (sscanf(line, "hd_text=%d", &v) == 1) g_settings.hd_text = v != 0;
             else if (sscanf(line, "hd_font=%d", &v) == 1) g_settings.hd_font = clamp_range(v, 0, 2);
+            else if (sscanf(line, "hd_portraits=%d", &v) == 1) g_settings.hd_portraits = v != 0;
             else if (sscanf(line, "no_time_limit=%d", &v) == 1) g_settings.no_time_limit = v != 0;
             else if (sscanf(line, "golden_brigandine=%d", &v) == 1) g_settings.golden_brigandine = v != 0;
             else if (sscanf(line, "ruler_gear=%d", &v) == 1) g_settings.ruler_gear = v != 0;
@@ -85,6 +88,7 @@ void settings_load(void) {
     if ((e = getenv("BRIG_SCALE"))) g_settings.render_scale = clamp_range(atoi(e), 1, 8);
     if ((e = getenv("BRIG_WIDESCREEN"))) g_settings.widescreen = clamp_range(atoi(e), 0, 2);
     if ((e = getenv("BRIG_HD_TEXT"))) g_settings.hd_text = atoi(e) != 0;
+    if ((e = getenv("BRIG_HD_PORTRAIT"))) g_settings.hd_portraits = atoi(e) != 0;
     if ((e = getenv("BRIG_NO_TIME_LIMIT"))) g_settings.no_time_limit = atoi(e) != 0;
     if ((e = getenv("BRIG_GOLDEN"))) g_settings.golden_brigandine = atoi(e) != 0;
     if ((e = getenv("BRIG_RULER_GEAR"))) g_settings.ruler_gear = atoi(e) != 0;
@@ -111,6 +115,7 @@ void settings_save(void) {
                "# disc in the drive at the last session (1 / 2): the next start boots that disc\ndisc=%d\n"
                "# hd_text 0/1 = the game's text drawn with a vector font at the render scale (2x and up)\nhd_text=%d\n"
                "# hd_font = its font: 0 PT Sans Narrow / 1 Noto Sans / 2 Inter\nhd_font=%d\n"
+               "# hd_portraits 0/1 = portraits drawn from HD images in hd/portraits of this folder (2x and up)\nhd_portraits=%d\n"
                "# no_time_limit 0/1 = the campaign has no deadline, as in Squirrel mode\nno_time_limit=%d\n"
                "# golden_brigandine 0/1 = the armor Brigandine (DEF +15, HP +15, immune to abnormal status, flies), in the game\ngolden_brigandine=%d\n"
                "# ruler_gear 0/1 = the special classes (rulers, Cador, Iria, Dinadan) use a base class's equipment\nruler_gear=%d\n"
@@ -119,7 +124,7 @@ void settings_save(void) {
                "# rebirth_elixir 0/1 = the item Rebirth Elixir (ITEM menu: a knight's level -1, stats kept), in the game\nrebirth_elixir=%d\n"
                "# rebirth_ai 0/1 = computer kingdoms get Rebirth Elixir from quest 47 too, and use it\nrebirth_ai=%d\n",
             g_settings.bgm, g_settings.sfx, g_settings.movie, g_settings.vsync, g_settings.frameskip, g_settings.show_perf, g_settings.render_scale, g_settings.screen_fit, g_settings.fullscreen, g_settings.window_scale, g_settings.widescreen,
-            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.ff_toggle, g_settings.ff_speed, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear, g_settings.start_level1, g_settings.special_class_change, g_settings.rebirth_elixir, g_settings.rebirth_ai);
+            g_settings.fast_load, g_settings.autosave, g_settings.slot, g_settings.mouse, g_settings.mouse_speed, g_settings.mouse_capture, g_settings.ff_toggle, g_settings.ff_speed, g_settings.disc, g_settings.hd_text, g_settings.hd_font, g_settings.hd_portraits, g_settings.no_time_limit, g_settings.golden_brigandine, g_settings.ruler_gear, g_settings.start_level1, g_settings.special_class_change, g_settings.rebirth_elixir, g_settings.rebirth_ai);
     fclose(f);
 }
 

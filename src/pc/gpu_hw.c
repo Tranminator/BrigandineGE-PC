@@ -19,6 +19,7 @@
 #include "gpu_hw.h"
 #include "gpu.h"
 #include "hdtext.h"
+#include "portraits.h"
 #include "gl_funcs.h"
 #include "state.h"
 #include <SDL.h>
@@ -34,7 +35,8 @@ int g_hw_on;
 static int s_scale = 1, s_max_scale = 8, s_ready, s_need_resync = 1;
 static GLuint s_native, s_scaled, s_fbo, s_tmp, s_tmp_fbo, s_disp, s_disp_fbo;
 static int s_disp_w, s_disp_h, s_tmp_w, s_tmp_h;
-static GLuint s_prog, s_copy_prog, s_text_prog, s_vao, s_vbo;
+static GLuint s_prog, s_copy_prog, s_text_prog, s_pic_prog, s_vao, s_vbo;
+static GLint up_pic, up_mode, up_pass, up_scale, up_xf, up_wide;
 static GLint ut_vram, ut_mode, ut_pass, ut_scale, ut_xf, ut_wide, ut_atlas;
 static GLint u_vram, u_mode, u_pass, u_hscale, uc_vram, uc_scale, u_xf, uc_xf, u_wide, uc_wide;
 
@@ -199,6 +201,34 @@ static const char FS_TEXT[] =
     "    else if (u_mode == 1) { o_fac = vec4(1.0); }\n"
     "    else { o_col.rgb = c * 0.25; o_fac = vec4(1.0); }\n"
     "  }\n"
+    "}\n";
+
+/* HD portraits (portraits.c): a primitive sampling an uploaded portrait drawn from its HD image
+ * (RGBA, cut to the render scale, transparent background), coloured like the game's texel would be
+ * (vertex colour, the CLUT's fade as a colour scale). hd.x unused (the texture is bound per batch),
+ * hd.y the portrait's texel origin in the page (u | v << 16, signed), hd.z its size in texels,
+ * hd.w colour scale r | g << 10 | b << 20 (256 = 1.0). */
+static const char FS_PIC[] =
+    "#version 330 core\n"
+    "flat in uvec4 v_info; flat in uvec4 v_hd; noperspective in vec4 v_col; noperspective in vec2 v_uv;\n"
+    "uniform sampler2D u_pic; uniform int u_mode; uniform int u_pass; uniform float u_scale;\n"
+    "layout(location = 0, index = 0) out vec4 o_col;\n"
+    "layout(location = 0, index = 1) out vec4 o_fac;\n"
+    "void main() {\n"
+    "  uint lim = v_info.w;\n"
+    "  vec2 lo = vec2(float(lim & 255u), float((lim >> 8) & 255u)), hi = vec2(float((lim >> 16) & 255u), float(lim >> 24)) + 1.0;\n"
+    "  vec2 uc = clamp(v_uv, lo, hi - 0.001);\n"
+    "  vec2 org = vec2(float(int(v_hd.y << 16) >> 16), float(int(v_hd.y) >> 16));\n"
+    "  vec2 sz = vec2(float(v_hd.z & 0xFFFFu), float(v_hd.z >> 16));\n"
+    "  vec4 t = texture(u_pic, (uc - org) / sz);\n"
+    "  if (t.a < 0.5) discard;\n"
+    "  vec3 fade = vec3(float(v_hd.w & 1023u), float((v_hd.w >> 10) & 1023u), float((v_hd.w >> 20) & 1023u)) / 256.0;\n"
+    "  vec3 tc = min(t.rgb * fade, vec3(1.0)) * 255.0;\n"
+    "  vec3 vc = v_col.rgb - (dFdx(v_col.rgb) + dFdy(v_col.rgb)) * (0.5 * u_scale);\n"
+    "  uint flags = v_info.x >> 16;\n"
+    "  vec3 c = (flags & 2u) != 0u ? tc : min(tc * floor(clamp(vc, 0.0, 1.0) * 255.0 + 0.5) / 128.0, vec3(255.0));\n"
+    "  if (u_pass == 2) discard;\n"
+    "  o_col = vec4(c / 255.0, (flags & 8u) != 0u ? 1.0 : 0.0); o_fac = vec4(0.0);\n"
     "}\n";
 
 /* native VRAM -> scaled target (uploads, resync): nearest upscale */
@@ -375,7 +405,8 @@ typedef struct { float x, y; u8 r, g, b, a; float u, v; u32 info[4]; u32 hd[4]; 
 static Vert *s_verts;
 static int s_nverts, s_cap;
 static int s_batch_mode = -1;                       /* -1 opaque only, else the semi mode in use */
-static int s_batch_text;                            /* the batch is HD text (drawn with s_text_prog) */
+static int s_batch_text;                            /* the batch is HD text (1, s_text_prog) or an HD portrait (2, s_pic_prog) */
+static GLuint s_batch_pic;                          /* the HD portrait's texture (batch kind 2) */
 static u32 s_cur_hd[4];                             /* HD text words for the vertices being put */
 static int s_ax0, s_ay0, s_ax1, s_ay1;              /* draw area of the batch */
 
@@ -525,13 +556,18 @@ static void flush(void) {
     glScissor(s_ax0 * s_scale, s_ay0 * s_scale, (s_ax1 - s_ax0 + 1) * s_scale, (s_ay1 - s_ay0 + 1) * s_scale);
     /* the uniforms of the program in use (normal or HD text) */
     GLint L_vram = u_vram, L_mode = u_mode, L_pass = u_pass, L_scale = u_hscale, L_xf = u_xf, L_wide = u_wide;
-    if (s_batch_text) {
+    if (s_batch_text == 2) {
+        L_vram = -1; L_mode = up_mode; L_pass = up_pass; L_scale = up_scale; L_xf = up_xf; L_wide = up_wide;
+        glUseProgram(s_pic_prog);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, s_batch_pic); glActiveTexture(GL_TEXTURE0);
+        glUniform1i(up_pic, 1);
+    } else if (s_batch_text) {
         L_vram = ut_vram; L_mode = ut_mode; L_pass = ut_pass; L_scale = ut_scale; L_xf = ut_xf; L_wide = ut_wide;
         glUseProgram(s_text_prog);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, ht_atlas()); glActiveTexture(GL_TEXTURE0);
         glUniform1i(ut_atlas, 1);
     } else glUseProgram(s_prog);
-    glUniform1i(L_vram, 0);
+    if (L_vram >= 0) glUniform1i(L_vram, 0);
     glUniform1i(L_mode, s_batch_mode < 0 ? 0 : s_batch_mode);
     glUniform1f(L_scale, (float)s_scale);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(s_nverts * sizeof(Vert)), s_verts, GL_STREAM_DRAW);
@@ -689,6 +725,7 @@ static void resync(void) {
     }
     free(s_sides); s_sides = NULL;
     ht_on_reset();
+    pt_on_reset();
 }
 
 static inline int ready(void) {
@@ -752,7 +789,11 @@ static int init_once(void) {
     uh2_src = glGetUniformLocation(s_hpshow_prog, "u_src"); uh2_fill = glGetUniformLocation(s_hpshow_prog, "u_fill");
     uh2_area = glGetUniformLocation(s_hpshow_prog, "u_area"); uh2_rows = glGetUniformLocation(s_hpshow_prog, "u_rows");
     s_text_prog = build(VS_TEXT, FS_TEXT);
-    if (!s_prog || !s_copy_prog || !s_side_prog || !s_text_prog) return 0;
+    s_pic_prog = build(VS_TEXT, FS_PIC);
+    if (!s_prog || !s_copy_prog || !s_side_prog || !s_text_prog || !s_pic_prog) return 0;
+    up_pic = glGetUniformLocation(s_pic_prog, "u_pic"); up_mode = glGetUniformLocation(s_pic_prog, "u_mode");
+    up_pass = glGetUniformLocation(s_pic_prog, "u_pass"); up_scale = glGetUniformLocation(s_pic_prog, "u_scale");
+    up_xf = glGetUniformLocation(s_pic_prog, "u_xf"); up_wide = glGetUniformLocation(s_pic_prog, "u_wide");
     ut_vram = glGetUniformLocation(s_text_prog, "u_vram");
     ut_atlas = glGetUniformLocation(s_text_prog, "u_atlas");
     ut_mode = glGetUniformLocation(s_text_prog, "u_mode");
@@ -819,6 +860,7 @@ int hw_set_scale(int scale) {
     g_hw_on = 1;
     s_need_resync = 1;
     ht_set_scale(scale);
+    pt_set_scale(scale);
     rt_log("[hw] hardware renderer on, %dx (%dx%d)", scale, VRAM_W * scale, VRAM_H * scale);
     return s_scale;
 }
@@ -828,17 +870,18 @@ int hw_max_scale(void) { init_once(); return s_max_scale; }
 void hw_invalidate(void) { s_nle = 0; s_nlold[0] = s_nlold[1] = 0; s_nlay = 0; s_nlblank = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
 
 /* ------------------------------------------------------------------ primitive intake */
+static GLuint s_cur_pic;                            /* HD portrait texture of the primitive being put (kind 2) */
 static void begin_prim(int semi_mode_needed, int text) {
-    /* draw area change ends the batch, and so does a change between HD text and the rest */
+    /* draw area change ends the batch, and so does a change between HD text, an HD portrait and the rest */
     if (s_nverts && (s_ax0 != g_gpu.area_x0 || s_ay0 != g_gpu.area_y0 || s_ax1 != g_gpu.area_x1 || s_ay1 != g_gpu.area_y1 ||
-                     text != s_batch_text))
+                     text != s_batch_text || (text == 2 && s_cur_pic != s_batch_pic)))
         flush();
     /* blend mode compatibility (see file comment) */
     if (s_nverts) {
         if (s_batch_mode == 2 && semi_mode_needed != 2) flush();
         else if (semi_mode_needed >= 0 && s_batch_mode >= 0 && semi_mode_needed != s_batch_mode) flush();
     }
-    if (!s_nverts) { s_ax0 = g_gpu.area_x0; s_ay0 = g_gpu.area_y0; s_ax1 = g_gpu.area_x1; s_ay1 = g_gpu.area_y1; s_batch_text = text; }
+    if (!s_nverts) { s_ax0 = g_gpu.area_x0; s_ay0 = g_gpu.area_y0; s_ax1 = g_gpu.area_x1; s_ay1 = g_gpu.area_y1; s_batch_text = text; s_batch_pic = s_cur_pic; }
     if (semi_mode_needed >= 0) s_batch_mode = semi_mode_needed;
 }
 
@@ -874,7 +917,7 @@ static void add_reads(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax) 
 static void before_sw_write(Rc r) {
     if (list_hit(&s_reads, r)) flush();
     list_add(&s_dirty, r);
-    if (!rc_empty(r)) ht_on_write(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    if (!rc_empty(r)) { ht_on_write(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); pt_on_write(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); }
 }
 
 static Rc prim_bounds(const HwV *v, int n) {
@@ -1181,6 +1224,11 @@ static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, 
     int text = held;                    /* (held: its HD image was looked up when it came) */
     if (!held) {
         memset(s_cur_hd, 0, sizeof s_cur_hd);
+        if (textured && !g_gpu.tw_mw && !g_gpu.tw_mh && pt_lookup(tpage, clut, umin, vmin, lu1, lv1, s_cur_hd)) {
+            s_cur_pic = s_cur_hd[0]; s_cur_hd[0] = 0; text = 2;   /* an HD portrait: no text layout */
+            if (s_npq) { u32 keep[4]; memcpy(keep, s_cur_hd, sizeof keep); poly_emit(); memcpy(s_cur_hd, keep, sizeof keep); }
+            goto put;
+        }
         text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tpage, clut, umin, vmin, lu1, lv1, s_cur_hd);
         /* a letter's quad (top and bottom rows level, one texel per pixel across): held for its line */
         PolyG *G = s_npq < (int)(sizeof s_pq / sizeof s_pq[0]) ? &s_pq[s_npq] : NULL;
@@ -1215,6 +1263,7 @@ static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, 
             memcpy(s_cur_hd, keep, sizeof keep);
         }
     }
+put:
     begin_prim(semi ? g_gpu.semi_mode : -1, text);
     u32 flags = (textured ? 1u : 0) | (raw ? 2u : 0) | (semi ? 4u : 0) | (g_gpu.mask_set ? 8u : 0);
     if (!textured) {                               /* spans the whole 320 width: widened on the wide canvas */
@@ -1261,9 +1310,11 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     int lv0 = vmin < 0 ? 0 : vmin > 255 ? 255 : vmin, lv1 = vmax < 0 ? 0 : vmax > 255 ? 255 : vmax;
     u32 tp = g_gpu.texpage;
     memset(s_cur_hd, 0, sizeof s_cur_hd);
-    int text = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd);
+    int pic = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && pt_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd);
+    if (pic) { s_cur_pic = s_cur_hd[0]; s_cur_hd[0] = 0; }
+    int text = pic ? 2 : textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd);
     LayG *L = s_nlay < (int)(sizeof s_lay / sizeof s_lay[0]) ? &s_lay[s_nlay] : NULL;
-    if (text && L && !g_gpu.flip_x && !g_gpu.flip_y && ht_lay(&L->ox, &L->adv, &L->cw, &L->cu, &L->gl, &L->gr, &L->cls)) {   /* held: laid out with its line */
+    if (text == 1 && L && !g_gpu.flip_x && !g_gpu.flip_y && ht_lay(&L->ox, &L->adv, &L->cw, &L->cu, &L->gl, &L->gr, &L->cls)) {   /* held: laid out with its line */
         L->x = x; L->y = y; L->w = w; L->h = h; L->r = r; L->g = g; L->b = b; L->raw = raw; L->semi = semi; L->v0 = v0;
         L->semi_mode = g_gpu.semi_mode; L->mask = g_gpu.mask_set;
         L->ax0 = g_gpu.area_x0; L->ay0 = g_gpu.area_y0; L->ax1 = g_gpu.area_x1; L->ay1 = g_gpu.area_y1;
@@ -1414,6 +1465,7 @@ void hw_upload(int x, int y, int w, int h) {
     list_add(&s_dirty, r);
     copy_native_to_scaled(r);
     ht_on_upload(x, y, w, h);
+    pt_on_upload(x, y, w, h);
     if (g_ws_extra > 0 && x == 0 && w == 320 && h == 240 && (y == 0 || y == 240)) {
         int b = y / 240, S = s_scale;
         if (!s_pic_tex[b]) s_pic_tex[b] = make_rgba_target(320, 240, &s_pic_fbo[b], 0);
@@ -1437,6 +1489,7 @@ void hw_fill(int x, int y, int w, int h, u16 c) {
     Rc r = rc_make(x, y, w, h);
     list_add(&s_dirty, r);
     ht_on_write(x, y, w, h);
+    pt_on_write(x, y, w, h);
     if (rc_empty(r)) return;
     glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
     glEnable(GL_SCISSOR_TEST);
@@ -1463,6 +1516,7 @@ void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     Rc d = rc_make(dx, dy, w, h);
     list_add(&s_dirty, d);
     ht_on_copy(sx, sy, dx, dy, w, h);
+    pt_on_copy(sx, sy, dx, dy, w, h);
     if (sx + w > VRAM_W || sy + h > VRAM_H || dx + w > VRAM_W || dy + h > VRAM_H) {   /* wrapping: take native */
         copy_native_to_scaled(rc_make(0, 0, VRAM_W, VRAM_H));
         return;

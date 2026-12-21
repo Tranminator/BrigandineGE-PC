@@ -17,6 +17,9 @@ FetchContent_MakeAvailable(imgui)
 set(IMGUI_SRC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+# stb_image (public domain / MIT) for the HD portrait PNGs (portraits.c), pinned
+FetchContent_Declare(stb GIT_REPOSITORY https://github.com/nothings/stb.git GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7)
+FetchContent_MakeAvailable(stb)
 
 set(GEN_DIR ${CMAKE_SOURCE_DIR}/build/gen)
 
@@ -33,7 +36,7 @@ list(REMOVE_DUPLICATES GEN_SRC)
 file(GLOB PC_SRC ${CMAKE_SOURCE_DIR}/src/pc/*.c ${CMAKE_SOURCE_DIR}/src/pc/*.cpp)
 
 add_executable(brigandine ${PC_SRC} ${GEN_SRC} ${IMGUI_SRC})
-target_include_directories(brigandine PRIVATE src/pc ${GEN_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
+target_include_directories(brigandine PRIVATE src/pc ${GEN_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${stb_SOURCE_DIR}
                            ${CMAKE_BINARY_DIR}/version)
 
 # version.h (git describe + commit date) for the first log line and --version, checked at every build

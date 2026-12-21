@@ -242,6 +242,13 @@ static void draw_tri(Vtx a, Vtx b, Vtx c, int gouraud, int textured, int raw, in
     int miny = clampi(a.y < b.y ? (a.y < c.y ? a.y : c.y) : (b.y < c.y ? b.y : c.y), g_gpu.area_y0, g_gpu.area_y1);
     int maxy = clampi(a.y > b.y ? (a.y > c.y ? a.y : c.y) : (b.y > c.y ? b.y : c.y), g_gpu.area_y0, g_gpu.area_y1);
     if (maxx - minx > 1023 || maxy - miny > 511) return; /* hardware rejects huge polys */
+    /* UV change along x and y (times area): which way each texture coordinate runs */
+    int dux = -(a.u * (c.y - b.y) + b.u * (a.y - c.y) + c.u * (b.y - a.y));
+    int duy = a.u * (c.x - b.x) + b.u * (a.x - c.x) + c.u * (b.x - a.x);
+    int dvx = -(a.v * (c.y - b.y) + b.v * (a.y - c.y) + c.v * (b.y - a.y));
+    int dvy = a.v * (c.x - b.x) + b.v * (a.x - c.x) + c.v * (b.x - a.x);
+    int su = abs(dux) >= abs(duy) ? dux : duy, sv = abs(dvy) >= abs(dvx) ? dvy : dvx;
+    int bu = su < 0 ? area : 0, bv = sv < 0 ? area : 0;
     for (int y = miny; y <= maxy; y++) {
         for (int x = minx; x <= maxx; x++) {
             /* edge functions with top-left rule approximated by half-open test */
@@ -263,11 +270,12 @@ static void draw_tri(Vtx a, Vtx b, Vtx c, int gouraud, int textured, int raw, in
             }
             u16 px;
             if (textured) {
-                /* the PS1 interpolates UV with a half-texel bias (rounds to the nearest texel): a
-                 * mirrored 41-px quad over 40 texels (a Roc's wing frame) must not reach the
-                 * neighbouring frame's outline column at its last pixel */
-                int u = (2 * (a.u * w0 + b.u * w1 + c.u * w2) + area) / (2 * area);
-                int v = (2 * (a.v * w0 + b.v * w1 + c.v * w2) + area) / (2 * area);
+                /* floor, but rounded along a coordinate that runs backwards over the screen (a
+                 * mirrored sprite): a mirrored 41-px quad over 40 texels (a Roc's wing frame) must
+                 * not reach the neighbouring frame's outline column at its last pixel; rounded
+                 * everywhere, the map's scaled flags showed their frame's next column / row */
+                int u = (2 * (a.u * w0 + b.u * w1 + c.u * w2) + bu) / (2 * area);
+                int v = (2 * (a.v * w0 + b.v * w1 + c.v * w2) + bv) / (2 * area);
                 px = texel(u, v, tp, clut);
                 if (px == 0) continue;
                 if (!raw) px = g_gpu.dither ? modulate_dither(px, r, g, bl, x, y) : modulate(px, r, g, bl);

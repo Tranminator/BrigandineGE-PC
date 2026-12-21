@@ -110,10 +110,16 @@ static const char FS[] =
      * at the pixel's top-left corner: take the value half a native pixel up-left */
     "  vec2 gx = dFdx(v_uv) * u_scale, gy = dFdy(v_uv) * u_scale;\n"   /* UV change per native pixel */
     "  vec2 uv = v_uv - 0.5 * (gx + gy);\n"
-    /* the PS1 interpolates UV with a half-texel bias, i.e. rounds to the nearest texel, for every
-     * mapping (a floor here made a mirrored Roc / Wyvern wing frame, 41 px over 40 texels, show
-     * the neighbouring frame's dark outline column at its last pixel) */
-    "  uv = floor(uv + 0.5);\n"
+    /* axis-aligned one-texel-per-pixel mappings (UI, text, sprites drawn as polygons): round, so
+     * texel edges stay on native pixel edges; a coordinate that runs backwards over the screen (a
+     * mirrored sprite): round too, or a mirrored Roc / Wyvern wing frame, 41 px over 40 texels,
+     * shows the neighbouring frame's dark outline column at its last pixel; everything else
+     * (skewed terrain, 3D, scaled sprites): floor (rounded, the map's scaled flags and the quill
+     * showed their own frame's next column / row) */
+    "  bvec2 unit = bvec2(abs(abs(gx.x) + abs(gy.x) - 1.0) < 0.002 && min(abs(gx.x), abs(gy.x)) < 0.002,\n"
+    "                     abs(abs(gx.y) + abs(gy.y) - 1.0) < 0.002 && min(abs(gx.y), abs(gy.y)) < 0.002);\n"
+    "  float su = abs(gx.x) >= abs(gy.x) ? gx.x : gy.x, sv = abs(gy.y) >= abs(gx.y) ? gy.y : gx.y;\n"
+    "  uv = floor(uv + vec2(unit.x || su < 0.0 ? 0.5 : 0.0, unit.y || sv < 0.0 ? 0.5 : 0.0));\n"
     "  vec3 vc = v_col.rgb - (dFdx(v_col.rgb) + dFdy(v_col.rgb)) * (0.5 * u_scale);\n"
     "  uint flags = v_info.x >> 16;\n"
     "  bool semi = (flags & 4u) != 0u, mbit = (flags & 8u) != 0u, st;\n"

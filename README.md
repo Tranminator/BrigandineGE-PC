@@ -183,7 +183,7 @@ that explains them. With a controller, B confirms and A goes back, as in the gam
 
 | Tab | Options |
 |---|---|
-| **Graphics** | VSync, Frame skip, Display (window / fullscreen), Window size (1x–4x), Widescreen, Screen fit, Internal resolution, HD text and its font, HD portraits, Shader, performance overlay |
+| **Graphics** | VSync, Frame skip, Display (window / fullscreen), Window size (1x–4x), Widescreen, Screen fit, Internal resolution, HD text and its font, HD portraits, HD castles, Shader, performance overlay |
 | **Sound** | Music 30%, Sound effects 100%, Movies 50% by default (the music level matches the emulator balance between music and menu sounds) |
 | **Controls** | Mouse control, game pointer, pointer speed; key and controller reference |
 | **Save** | The 10 save slots and the Autosave switch |
@@ -241,6 +241,24 @@ The images are not part of this repository: you supply them.
   pixels when the game loads it, and its draws sample the HD image instead.
 - Portraits without an image keep the game's pixels. `F2` → Graphics → `?` next to the box shows the folder
   and how many images it found.
+
+### HD castles
+
+At 2x and up, the castles on the strategy map can be drawn from large redrawn images too (`F2` → Graphics →
+**HD castles**, on by default, `hd_castles=` in settings.cfg). The images are not part of this repository.
+
+- The map has two castle kinds. Put `square.png` (the square castle, 32x32 map texels: the castle in the
+  middle of its four map cells) and `hex.png` (the hexagon castle, 48x32 texels) in `hd/castles/` inside
+  the data folder. Any size with that aspect works. Draw the castle alone on a transparent background: it is
+  laid over each castle's own map ground. (An image without transparency is drawn only where the game's
+  castle pixels are.)
+- The castle cells are found in `MAP/SR_MAP.BIN` at start, in all four map textures, by the castle's stone
+  pixels: copies of a castle with other roads, a moat, on a river (Lidney), on an island, or set a few pixels
+  off (Thala) count too. Where the game draws one, the cell's
+  own ground (grass, road, sand, water; under the castle, the ground next to it) is kept, coloured by the
+  palette the game draws it with (the regions' colours, the winter map), and the HD castle is drawn over it,
+  toned like that palette's stone. The map's light and fog stay the game's.
+- A missing image leaves that castle kind as the game draws it.
 
 ### Widescreen
 
@@ -443,7 +461,7 @@ between this port and emulators.
 | Path | What |
 |---|---|
 | `tools/recomp.py` | MIPS → C recompiler (function discovery, jump tables, patch trampolines, overlays) |
-| `src/pc/` | Runtime (`rt.c`), fallback interpreter (`interp.c`), GTE (`gte.c`), software GPU (`gpu.c`), hardware renderer (`gpu_hw.c`), HD text (`hdtext.c`), HD portraits (`portraits.c`), audio mixer + XA-ADPCM (`audio.c`), SPU synth + VAB/SEQ player + reverb (`spu.c`), STR movie player (`movie.c`) + MDEC decoder (`mdec.c`), HLE (`hle_*.c`), SDL (`platform.c`), settings window (`ui.cpp`) |
+| `src/pc/` | Runtime (`rt.c`), fallback interpreter (`interp.c`), GTE (`gte.c`), software GPU (`gpu.c`), hardware renderer (`gpu_hw.c`), HD text (`hdtext.c`), HD portraits (`portraits.c`), HD castles (`castles.c`), audio mixer + XA-ADPCM (`audio.c`), SPU synth + VAB/SEQ player + reverb (`spu.c`), STR movie player (`movie.c`) + MDEC decoder (`mdec.c`), HLE (`hle_*.c`), SDL (`platform.c`), settings window (`ui.cpp`) |
 | `src/pc/hle_list.txt` | Which PsyQ / game functions are replaced natively |
 | `decomp/` | splat configs, symbols, struct headers, first hand-decompiled C |
 | `docs/` | Plan, disc layout, mouse, gameplay option notes |
@@ -459,7 +477,8 @@ images) and `states/debug.state` (`BRIG_DEBUG_DIR` overrides the folder).
 Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (percent), `BRIG_VSYNC`
 (0/1), `BRIG_FRAMESKIP` (0–4), `BRIG_FAST_LOAD` (0/1), `BRIG_SCALE` (1–8, internal resolution),
 `BRIG_FF_SPEED` (2/3/4, 0 = unlimited), `BRIG_SHADER=<name>`, `BRIG_SHADER_CFG=<file>`, `BRIG_HD_PORTRAIT`
-(0/1), `BRIG_HD_PORTRAITS=<folder>` (where the HD portraits are read from).
+(0/1), `BRIG_HD_PORTRAITS=<folder>` (where the HD portraits are read from), `BRIG_HD_CASTLE` (0/1),
+`BRIG_HD_CASTLES=<folder>` (where the HD castles are read from).
 
 <details>
 <summary><b>Debug and test variables</b></summary>
@@ -471,6 +490,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `BRIG_GPUTIME=1` | Per-second GPU time per frame |
 | `BRIG_HD_TRACE=1` | HD text |
 | `BRIG_PT_TRACE=1` | HD portraits (recognised, read, overwritten) |
+| `BRIG_CS_TRACE=1` | HD castles (cells found in SR_MAP.BIN, images read, each cell's first draw) |
 | `BRIG_UPTRACE=1` | Every VRAM upload (place, size, hash) |
 | `BRIG_LAYTRACE=<vblank>` | Each HD glyph laid out in that frame (place, advance, line decisions) |
 | `BRIG_CDTRACE=1` | CD commands |

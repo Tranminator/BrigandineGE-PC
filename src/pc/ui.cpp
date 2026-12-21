@@ -17,6 +17,7 @@ extern "C" {
 #include "settings.h"
 #include "hdtext.h"
 #include "portraits.h"
+#include "castles.h"
 #include "state.h"
 #include "cheats.h"
 void platform_apply_video(void);
@@ -289,6 +290,26 @@ static void tab_graphics(void) {
             help_point("Found", t);
             help_note("Needs Internal resolution 2x or more. The images are not part of the game or of this "
                       "port: you supply them.");
+        });
+
+        ImGui::BeginDisabled(cur_s < 2);
+        bool hc = g_settings.hd_castles != 0;
+        if (ImGui::Checkbox("HD castles", &hc)) { g_settings.hd_castles = hc; settings_apply(); }
+        ImGui::EndDisabled();
+        static int cs_have = -1; static Uint32 cs_when;
+        if (cs_have < 0 || SDL_GetTicks() - cs_when > 2000) { cs_count(&cs_have); cs_when = SDL_GetTicks(); }
+        help("castles", "HD castles", [] {
+            help_text("The castles on the strategy map are drawn from large redrawn images instead of the "
+                      "game's small ones. Each castle stands on its own map ground (grass, road, sand or water, "
+                      "the game's pixels); light and fog stay the game's.");
+            help_point("Where the images go", cs_dir());
+            char t[300];
+            snprintf(t, sizeof t, "%d of 2 images there: square.png (the square castle, 32x32 map texels: "
+                     "the castle in the middle of its four map cells) and hex.png (the hexagon castle, 48x32). "
+                     "The castle alone on a transparent background.", cs_have);
+            help_point("Found", t);
+            help_note("Needs Internal resolution 2x or more. The images are not part of the game or of this "
+                      "port: you supply them. A castle without its image keeps the game's pixels.");
         });
     }
 

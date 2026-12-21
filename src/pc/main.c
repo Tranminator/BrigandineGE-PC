@@ -2,6 +2,7 @@
  * usage: brigandine <path to Disc 1 .bin> [Disc 2 .bin]  (Disc 2 is found next to Disc 1 when omitted)
  *        brigandine --version */
 #include "portraits.h"
+#include "castles.h"
 #include "hle.h"
 #include "gpu.h"
 #include "audio.h"
@@ -64,6 +65,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && !disc_open_second(argv[2])) fprintf(stderr, "cannot open %s (Disc 2)\n", argv[2]);
     if (!load_exe()) return 1;
     pt_init(); pt_configure(g_settings.hd_portraits);   /* portraits known from the disc; HD files read when shown */
+    cs_init(); cs_configure(g_settings.hd_castles);     /* castle cells known from the disc */
     if (!platform_init("Brigandine: Grand Edition")) { fprintf(stderr, "SDL init failed\n"); return 1; }
     if (!audio_init()) fprintf(stderr, "audio init failed (continuing silent)\n");
     gpu_reset();

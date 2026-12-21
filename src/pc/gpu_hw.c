@@ -20,6 +20,7 @@
 #include "gpu.h"
 #include "hdtext.h"
 #include "portraits.h"
+#include "castles.h"
 #include "gl_funcs.h"
 #include "state.h"
 #include <SDL.h>
@@ -36,7 +37,7 @@ static int s_scale = 1, s_max_scale = 8, s_ready, s_need_resync = 1;
 static GLuint s_native, s_scaled, s_fbo, s_tmp, s_tmp_fbo, s_disp, s_disp_fbo;
 static int s_disp_w, s_disp_h, s_tmp_w, s_tmp_h;
 static GLuint s_prog, s_copy_prog, s_text_prog, s_pic_prog, s_vao, s_vbo;
-static GLint up_pic, up_mode, up_pass, up_scale, up_xf, up_wide;
+static GLint up_pic, up_gnd, up_pvram, up_mode, up_pass, up_scale, up_xf, up_wide;
 static GLint ut_vram, ut_mode, ut_pass, ut_scale, ut_xf, ut_wide, ut_atlas;
 static GLint u_vram, u_mode, u_pass, u_hscale, uc_vram, uc_scale, u_xf, uc_xf, u_wide, uc_wide;
 
@@ -213,11 +214,15 @@ static const char FS_TEXT[] =
  * (RGBA, cut to the render scale, transparent background), coloured like the game's texel would be
  * (vertex colour, the CLUT's fade as a colour scale). hd.x unused (the texture is bound per batch),
  * hd.y the portrait's texel origin in the page (u | v << 16, signed), hd.z its size in texels,
- * hd.w colour scale r | g << 10 | b << 20 (256 = 1.0). */
+ * hd.w colour scale r | g << 10 | b << 20 (256 = 1.0).
+ * HD castles (castles.c): bit 15 of hd.z set: u_pic is the castle (premultiplied RGBA) over the
+ * ground, a palette index per pixel in u_gnd (same layout), coloured through the primitive's CLUT
+ * in VRAM; the castle toned by hd.w. */
 static const char FS_PIC[] =
     "#version 330 core\n"
     "flat in uvec4 v_info; flat in uvec4 v_hd; noperspective in vec4 v_col; noperspective in vec2 v_uv;\n"
-    "uniform sampler2D u_pic; uniform int u_mode; uniform int u_pass; uniform float u_scale;\n"
+    "uniform sampler2D u_pic; uniform sampler2D u_gnd; uniform usampler2D u_vram;\n"
+    "uniform int u_mode; uniform int u_pass; uniform float u_scale;\n"
     "layout(location = 0, index = 0) out vec4 o_col;\n"
     "layout(location = 0, index = 1) out vec4 o_fac;\n"
     "void main() {\n"
@@ -225,11 +230,21 @@ static const char FS_PIC[] =
     "  vec2 lo = vec2(float(lim & 255u), float((lim >> 8) & 255u)), hi = vec2(float((lim >> 16) & 255u), float(lim >> 24)) + 1.0;\n"
     "  vec2 uc = clamp(v_uv, lo, hi - 0.001);\n"
     "  vec2 org = vec2(float(int(v_hd.y << 16) >> 16), float(int(v_hd.y) >> 16));\n"
-    "  vec2 sz = vec2(float(v_hd.z & 0xFFFFu), float(v_hd.z >> 16));\n"
-    "  vec4 t = texture(u_pic, (uc - org) / sz);\n"
-    "  if (t.a < 0.5) discard;\n"
+    "  bool castle = (v_hd.z & 0x8000u) != 0u;\n"
+    "  vec2 sz = vec2(float(v_hd.z & 0x7FFFu), float(v_hd.z >> 16));\n"
+    "  vec2 tuv = (uc - org) / sz;\n"
+    "  vec4 t = texture(u_pic, tuv);\n"
     "  vec3 fade = vec3(float(v_hd.w & 1023u), float((v_hd.w >> 10) & 1023u), float((v_hd.w >> 20) & 1023u)) / 256.0;\n"
-    "  vec3 tc = min(t.rgb * fade, vec3(1.0)) * 255.0;\n"
+    "  vec3 tc;\n"
+    "  if (castle) {\n"
+    "    uint gi = uint(texture(u_gnd, tuv).r * 255.0 + 0.5), clut = v_info.y;\n"
+    "    uint g = texelFetch(u_vram, ivec2(int(clut & 63u) * 16 + int(gi), int((clut >> 6) & 511u)), 0).r;\n"
+    "    vec3 gc = vec3(float(g & 31u), float((g >> 5) & 31u), float((g >> 10) & 31u)) * 8.0;\n"
+    "    tc = gc * (1.0 - t.a) + min(t.rgb * fade, vec3(1.0)) * 255.0;\n"
+    "  } else {\n"
+    "    if (t.a < 0.5) discard;\n"
+    "    tc = min(t.rgb * fade, vec3(1.0)) * 255.0;\n"
+    "  }\n"
     "  vec3 vc = v_col.rgb - (dFdx(v_col.rgb) + dFdy(v_col.rgb)) * (0.5 * u_scale);\n"
     "  uint flags = v_info.x >> 16;\n"
     "  vec3 c = (flags & 2u) != 0u ? tc : min(tc * floor(clamp(vc, 0.0, 1.0) * 255.0 + 0.5) / 128.0, vec3(255.0));\n"
@@ -563,10 +578,11 @@ static void flush(void) {
     /* the uniforms of the program in use (normal or HD text) */
     GLint L_vram = u_vram, L_mode = u_mode, L_pass = u_pass, L_scale = u_hscale, L_xf = u_xf, L_wide = u_wide;
     if (s_batch_text == 2) {
-        L_vram = -1; L_mode = up_mode; L_pass = up_pass; L_scale = up_scale; L_xf = up_xf; L_wide = up_wide;
+        L_vram = up_pvram; L_mode = up_mode; L_pass = up_pass; L_scale = up_scale; L_xf = up_xf; L_wide = up_wide;
         glUseProgram(s_pic_prog);
-        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, s_batch_pic); glActiveTexture(GL_TEXTURE0);
-        glUniform1i(up_pic, 1);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, s_batch_pic);
+        glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, cs_ground_tex()); glActiveTexture(GL_TEXTURE0);
+        glUniform1i(up_pic, 1); glUniform1i(up_gnd, 2);
     } else if (s_batch_text) {
         L_vram = ut_vram; L_mode = ut_mode; L_pass = ut_pass; L_scale = ut_scale; L_xf = ut_xf; L_wide = ut_wide;
         glUseProgram(s_text_prog);
@@ -797,7 +813,8 @@ static int init_once(void) {
     s_text_prog = build(VS_TEXT, FS_TEXT);
     s_pic_prog = build(VS_TEXT, FS_PIC);
     if (!s_prog || !s_copy_prog || !s_side_prog || !s_text_prog || !s_pic_prog) return 0;
-    up_pic = glGetUniformLocation(s_pic_prog, "u_pic"); up_mode = glGetUniformLocation(s_pic_prog, "u_mode");
+    up_pic = glGetUniformLocation(s_pic_prog, "u_pic"); up_gnd = glGetUniformLocation(s_pic_prog, "u_gnd");
+    up_pvram = glGetUniformLocation(s_pic_prog, "u_vram"); up_mode = glGetUniformLocation(s_pic_prog, "u_mode");
     up_pass = glGetUniformLocation(s_pic_prog, "u_pass"); up_scale = glGetUniformLocation(s_pic_prog, "u_scale");
     up_xf = glGetUniformLocation(s_pic_prog, "u_xf"); up_wide = glGetUniformLocation(s_pic_prog, "u_wide");
     ut_vram = glGetUniformLocation(s_text_prog, "u_vram");
@@ -867,6 +884,7 @@ int hw_set_scale(int scale) {
     s_need_resync = 1;
     ht_set_scale(scale);
     pt_set_scale(scale);
+    cs_set_scale(scale);
     rt_log("[hw] hardware renderer on, %dx (%dx%d)", scale, VRAM_W * scale, VRAM_H * scale);
     return s_scale;
 }
@@ -1230,8 +1248,9 @@ static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, 
     int text = held;                    /* (held: its HD image was looked up when it came) */
     if (!held) {
         memset(s_cur_hd, 0, sizeof s_cur_hd);
-        if (textured && !g_gpu.tw_mw && !g_gpu.tw_mh && pt_lookup(tpage, clut, umin, vmin, lu1, lv1, s_cur_hd)) {
-            s_cur_pic = s_cur_hd[0]; s_cur_hd[0] = 0; text = 2;   /* an HD portrait: no text layout */
+        if (textured && !g_gpu.tw_mw && !g_gpu.tw_mh && (pt_lookup(tpage, clut, umin, vmin, lu1, lv1, s_cur_hd) ||
+                                                         cs_lookup(tpage, clut, umin, vmin, umax, vmax, s_cur_hd))) {
+            s_cur_pic = s_cur_hd[0]; s_cur_hd[0] = 0; text = 2;   /* an HD portrait or castle: no text layout */
             if (s_npq) { u32 keep[4]; memcpy(keep, s_cur_hd, sizeof keep); poly_emit(); memcpy(s_cur_hd, keep, sizeof keep); }
             goto put;
         }

@@ -10,8 +10,14 @@
  * read on a worker thread when the picture is first uploaded, cut to the render scale (area average,
  * never enlarged: a smaller file is drawn stretched). Until it is ready the game's pixels show. Its
  * height is the picture's 240 rows; its middle 4:3 the picture, what is left and right of it the
- * widescreen sides. The GL texture is made on the GL thread at the first lookup. */
+ * widescreen sides. The GL texture is made on the GL thread at the first lookup.
+ *
+ * The title screen's castle (ETC/TITLE.BIN's first TIM, 640x240 16-bit, hi-res mode) comes the same
+ * way, every frame into a display buffer; its HD file is TITLE-000.jpg|png among the other pictures
+ * (pictures.h) and follows that option. Its file is laid out as the event pictures' (the 640 pixels
+ * shown as 320, 4:3 in the middle). */
 #include "events.h"
+#include "pictures.h"
 #include "gpu.h"
 #include "hle.h"
 #include "gl_funcs.h"
@@ -29,6 +35,9 @@
 static u64 s_hash[NE];
 static int s_n;
 static int s_buf[2] = { -1, -1 };   /* the picture last uploaded into each display buffer */
+#define TITLE_ID 1000                /* the title's castle (not in VISUAL.BIN) */
+static u64 s_title_hash;
+static int s_title_on;
 
 static int s_on, s_trace, s_scale = 1;
 static char s_dir[1100];
@@ -53,9 +62,9 @@ static u64 fnv(u64 h, const void *p, size_t n) {
     for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 0x100000001b3ULL; }
     return h;
 }
-static u64 pic_hash(const u16 *src, int stride) {
+static u64 pic_hash(const u16 *src, int stride, int w) {
     u64 x = 0xcbf29ce484222325ULL;
-    for (int r = 0; r < 240; r++) x = fnv(x, src + (size_t)r * stride, 640);
+    for (int r = 0; r < 240; r++) x = fnv(x, src + (size_t)r * stride, (size_t)w * 2);
     return x;
 }
 
@@ -64,7 +73,8 @@ const char *ev_dir(void) { return s_dir; }
 static int file_of(int id, char *p, size_t n) {
     static const char *ext[] = { "jpg", "jpeg", "png" };
     for (int k = 0; k < 3; k++) {
-        snprintf(p, n, "%s%03d.%s", s_dir, id, ext[k]);
+        if (id == TITLE_ID) snprintf(p, n, "%sTITLE-000.%s", px_dir(), ext[k]);
+        else snprintf(p, n, "%s%03d.%s", s_dir, id, ext[k]);
         FILE *f = fopen(p, "rb");
         if (f) { fclose(f); return 1; }
     }
@@ -105,12 +115,24 @@ void ev_init(void) {
         memcpy(&m, d, 4); memcpy(&fl, d + 4, 4); memcpy(&L, d + 8, 4); memcpy(hdr, d + 12, 8);
         if (m != 0x10 || (fl & 0xF) != 2 || hdr[2] != 320 || hdr[3] != 240 || s + ns > nsec) { s++; continue; }
         for (u32 k = 1; k < ns; k++) disc_read_sector(lba + s + k, d + k * 2048);
-        s_hash[s_n++] = pic_hash((const u16 *)(d + 20), 320);
+        s_hash[s_n++] = pic_hash((const u16 *)(d + 20), 320, 320);
         s += ns;
     }
     free(d);
+    /* the title's castle: TITLE.BIN starts with it (16-bit, no CLUT, 640x240) */
+    if (disc_find_file("ETC\\TITLE.BIN", &lba, &size) && size >= 20 + 640 * 240 * 2) {
+        u32 nt = (20 + 640 * 240 * 2 + 2047) / 2048;
+        u8 *t = (u8 *)malloc((size_t)nt * 2048);
+        if (t) {
+            for (u32 k = 0; k < nt; k++) disc_read_sector(lba + k, t + k * 2048);
+            u32 m, fl; u16 hdr[4];
+            memcpy(&m, t, 4); memcpy(&fl, t + 4, 4); memcpy(hdr, t + 12, 8);
+            if (m == 0x10 && (fl & 0xF) == 2 && hdr[2] == 640 && hdr[3] == 240) s_title_hash = pic_hash((const u16 *)(t + 20), 640, 640);
+            free(t);
+        }
+    }
     int have = 0; ev_count(&have);
-    rt_log("[events] %d pictures in VISUAL.BIN, %d HD files in %s", s_n, have, s_dir);
+    rt_log("[events] %d pictures in VISUAL.BIN, %d HD files in %s%s", s_n, have, s_dir, s_title_hash ? "; the title's castle known" : "");
 }
 
 /* ---------------------------------------------------------------- loading (worker) */
@@ -204,8 +226,8 @@ static int worker(void *arg) {
     }
 }
 
-void ev_configure(int on) {
-    s_on = on;
+static void configure(void) {
+    int on = s_on || s_title_on;
     if (on && !s_mx && s_n) {
         s_mx = SDL_CreateMutex(); s_cv = SDL_CreateCond();
         s_worker = SDL_CreateThread(worker, "events", NULL);
@@ -216,6 +238,8 @@ void ev_configure(int on) {
     SDL_UnlockMutex(s_mx);
     for (int b = 0; b < 2; b++) if (s_buf[b] >= 0) queue_load(s_buf[b]);
 }
+void ev_configure(int on) { s_on = on; configure(); }
+void ev_configure_title(int on) { s_title_on = on; configure(); }
 
 void ev_set_scale(int scale) { s_scale = scale < 1 ? 1 : scale; }
 
@@ -231,10 +255,12 @@ void ev_gl_reset(void) {
 
 /* ---------------------------------------------------------------- uploads */
 int ev_on_upload(int x, int y, int w, int h) {
-    if (x != 0 || w != 320 || h != 240 || (y != 0 && y != 240) || !s_n) return -1;
+    if (x != 0 || (w != 320 && w != 640) || h != 240 || (y != 0 && y != 240) || !s_n) return -1;
     int b = y / 240, id = -1;
-    u64 hh = pic_hash(&g_vram[y * VRAM_W], VRAM_W);
-    for (int i = 0; i < s_n; i++) if (s_hash[i] == hh) { id = i; break; }
+    u64 hh = pic_hash(&g_vram[y * VRAM_W], VRAM_W, w);
+    if (w == 640) id = hh == s_title_hash && s_title_hash ? TITLE_ID : -1;
+    else for (int i = 0; i < s_n; i++) if (s_hash[i] == hh) { id = i; break; }
+    if (w == 640 && id < 0) { s_buf[b] = -1; return -1; }
     if (s_trace && id != s_buf[b]) {
         if (id >= 0) rt_log("[events] buffer %d: picture %03d", b, id);
         else {   /* not a picture as on the disc: how it compares with the last one (a fade in its pixels?) */
@@ -246,16 +272,20 @@ int ev_on_upload(int x, int y, int w, int h) {
         }
     }
     s_buf[b] = id;
-    if (id >= 0 && s_on) queue_load(id);
-    return id >= 0 ? b : -1;
+    int on = id == TITLE_ID ? s_title_on : s_on;
+    if (id >= 0 && on) queue_load(id);
+    return id >= 0 && on ? b : -1;
 }
+
+int ev_hires(int b) { return b >= 0 && b <= 1 && s_buf[b] == TITLE_ID; }
 
 void ev_on_reset(void) { s_buf[0] = s_buf[1] = -1; }
 
 /* ---------------------------------------------------------------- lookup (GL thread) */
 int ev_lookup(int b, unsigned *tex, float *side) {
-    if (!s_on || b < 0 || b > 1 || s_buf[b] < 0 || !s_mx) return 0;
+    if (b < 0 || b > 1 || s_buf[b] < 0 || !s_mx) return 0;
     int id = s_buf[b];
+    if (!(id == TITLE_ID ? s_title_on : s_on)) return 0;
     SDL_LockMutex(s_mx);
     Tex *t = tex_find(id);
     if (!t) { SDL_UnlockMutex(s_mx); queue_load(id); return 0; }

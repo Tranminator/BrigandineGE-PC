@@ -4,6 +4,7 @@
 #include "portraits.h"
 #include "castles.h"
 #include "events.h"
+#include "pictures.h"
 #include "hle.h"
 #include "gpu.h"
 #include "audio.h"
@@ -68,6 +69,7 @@ int main(int argc, char **argv) {
     pt_init(); pt_configure(g_settings.hd_portraits);   /* portraits known from the disc; HD files read when shown */
     cs_init(); cs_configure(g_settings.hd_castles);     /* castle cells known from the disc */
     ev_init(); ev_configure(g_settings.hd_events);      /* event pictures known from the disc */
+    px_init(); px_configure(g_settings.hd_pictures); ev_configure_title(g_settings.hd_pictures);    /* title, prologue, SELECT RULER, credits pictures */
     if (!platform_init("Brigandine: Grand Edition")) { fprintf(stderr, "SDL init failed\n"); return 1; }
     if (!audio_init()) fprintf(stderr, "audio init failed (continuing silent)\n");
     gpu_reset();

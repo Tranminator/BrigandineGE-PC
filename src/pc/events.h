@@ -15,10 +15,12 @@ extern "C" {
 
 void ev_init(void);                                   /* reads VISUAL.BIN's pictures from the disc */
 void ev_configure(int on);                            /* setting: HD event pictures on / off */
+void ev_configure_title(int on);                      /* setting: the title's castle (HD other pictures) */
 void ev_set_scale(int scale);                         /* renderer scale: HD images are cut to it */
 /* after g_vram was written by a CPU upload: an event picture into a display buffer? (0 / 1: which
  * buffer, else -1) */
 int  ev_on_upload(int x, int y, int w, int h);
+int  ev_hires(int b);                                 /* buffer b holds the title's castle (640 pixels wide) */
 void ev_on_reset(void);                               /* VRAM replaced wholesale (state load) */
 /* the HD picture of display buffer b (GL thread): its texture and how far it reaches past each side
  * of the 320 pixels, in native pixels (0: a 4:3 image). 0 when none (yet) */

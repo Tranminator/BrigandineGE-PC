@@ -3,6 +3,8 @@
 #include "state.h"
 #include "rt.h"
 #include "gpu_hw.h"
+#include "pictures.h"
+extern u32 g_vblank_count;
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -80,11 +82,34 @@ static int rune_lum(int u, int v, u32 tp, u32 clut) { return rune_lum_w(u, v, tp
 #define RUNE_FADE_W 20   /* the circle's left side fades out over its first ~20 columns */
 #define RUNE_CX2    338  /* twice the circle's centre x (measured: 169) */
 static struct { u32 tp, clut; int u0, valid; } s_rune_left;   /* the left sprite (drawn after the right one) */
+/* a sprite of an HD picture with sides of its own (pictures.h: a file wider than the picture) spanning
+ * the screen's 320 pixels from x 0 (the rune wall, the multiplayer prologue's pictures): the HD image's
+ * part past the screen's side is drawn there as the sprite is (its colour, semi-transparency), as far as
+ * it reaches, black past that. 1 if drawn */
+static int pic_hd_sides(int x, int y, int ww, int hh, int u, int v, u32 col, int raw, int semi, u32 clut) {
+    if (!g_hw_on || !g_ws_extra || ww <= 0 || hh <= 0 || g_gpu.flip_x || g_gpu.flip_y) return 0;
+    u32 hd[4]; int R = 0, w8 = 0;
+    if (!px_reach(g_gpu.texpage, clut, u, v, u + ww - 1, v + hh - 1, hd, &R, &w8) || R <= 0 || w8 != 320) return 0;
+    int pu = u - ((int)(s16)(hd[1] & 0xFFFF) + R), pv = v - (int)(s16)(hd[1] >> 16);   /* picture texel of the sprite's corner */
+    if (x != pu || (pu != 0 && pu + ww != 320)) return 0;   /* placed from x 0, the sprite at one of its edges */
+    int E = g_ws_extra, n = E < R ? E : R;
+    int r = raw ? 128 : (int)(col & 255), g = raw ? 128 : (int)((col >> 8) & 255), b = raw ? 128 : (int)((col >> 16) & 255);
+    if (pu == 0) {
+        hw_pic_rect(-n, y, n, hh, r, g, b, raw, semi, hd, R - n, pv);
+        if (E > n) hw_rect(-E, y, E - n, hh, 0, 0, 0, 0, 0, semi, 0, 0, 0);
+    }
+    if (pu + ww == 320) {
+        hw_pic_rect(320, y, n, hh, r, g, b, raw, semi, hd, R + 320, pv);
+        if (E > n) hw_rect(320 + n, y, E - n, hh, 0, 0, 0, 0, 0, semi, 0, 0, 0);
+    }
+    return 1;
+}
 /* (vs, vh): the rows drawn. The list screens (ORDER, ITEM, EQUIP...) redraw only the band behind
  * the list (rows 74..211) each frame; y is the picture's top */
 static void rune_bg_sides(int x, int y, int ww, u32 col, int raw, int semi, int u0, u32 clut, int vs, int vh) {
     ws_rune_bg();
     int E = g_ws_extra, ve = vs + vh;
+    if (pic_hd_sides(x, y + vs, ww, vh, u0, vs, col, raw, semi, clut)) return;   /* (an HD picture: its own) */
     if (x == 0) {                                 /* left side: dark; keep where its texture is */
         hw_rect(-E, y + vs, E, vh, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         s_rune_left.tp = g_gpu.texpage & 0x1FF; s_rune_left.clut = clut; s_rune_left.u0 = u0; s_rune_left.valid = 1;
@@ -392,6 +417,19 @@ void gpu_gp0_packet(const u32 *w, int n) {
                 if (i == 1) { tp = (uv >> 16) & 0x1FF; g_gpu.semi_mode = (uv >> 21) & 3; g_gpu.texpage = tp; }
             }
         }
+        {   /* BRIG_SPRTRACE: big textured polygons too (box, uv box, CLUT, texture page) */
+            static int st = -1; if (st < 0) st = getenv("BRIG_SPRTRACE") != NULL;
+            if (st && tex) {
+                int x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y, u0 = v[0].u, u1 = v[0].u, w0 = v[0].v, w1 = v[0].v;
+                for (int i = 1; i < nv; i++) {
+                    if (v[i].x < x0) x0 = v[i].x; if (v[i].x > x1) x1 = v[i].x; if (v[i].y < y0) y0 = v[i].y; if (v[i].y > y1) y1 = v[i].y;
+                    if (v[i].u < u0) u0 = v[i].u; if (v[i].u > u1) u1 = v[i].u; if (v[i].v < w0) w0 = v[i].v; if (v[i].v > w1) w1 = v[i].v;
+                }
+                if ((x1 - x0) * (y1 - y0) >= 1024)
+                    rt_log("[poly] vb=%u %d-gon %d,%d..%d,%d uv %d,%d..%d,%d clut %04X tpage %03X%s", g_vblank_count, nv, x0, y0, x1, y1,
+                           u0, w0, u1, w1, (unsigned)clut, (unsigned)tp, semi ? " semi" : "");
+            }
+        }
         if (g_hw_on) {
             HwV hv[4];
             for (int i = 0; i < nv; i++) { hv[i].x = v[i].x; hv[i].y = v[i].y; hv[i].r = v[i].r; hv[i].g = v[i].g;
@@ -486,6 +524,12 @@ void gpu_gp0_packet(const u32 *w, int n) {
         else if (sz == 1) ww = hh = 1;
         else if (sz == 2) ww = hh = 8;
         else ww = hh = 16;
+        {   /* BRIG_SPRTRACE: big sprites (pictures drawn from VRAM): where, from which texture page / CLUT */
+            static int st = -1; if (st < 0) st = getenv("BRIG_SPRTRACE") != NULL;
+            if (st && tex && ww * hh >= 1024)
+                rt_log("[spr] vb=%u at %d,%d %dx%d uv %d,%d clut %04X tpage %03X%s", g_vblank_count, x, y, ww, hh, u, v,
+                       (unsigned)clut, (unsigned)(g_gpu.texpage & 0x1FF), semi ? " semi" : "");
+        }
         {   /* screens with UI parked past the 320 pixels: cut there, as at 4:3 (rune screens: on the left) */
             extern int g_ws_clip_ui;
             int hx = x, hw = ww, hu = u;
@@ -504,6 +548,7 @@ void gpu_gp0_packet(const u32 *w, int n) {
         int rune = g_hw_on && g_ws_extra && tex && clut == 0x3FD4 && v + hh <= 240 && y % 240 == v &&
                    ((x == 0 && ww == 256 && u == 0) || (x == 256 && ww == 64 && u == 0));
         if (rune) rune_bg_sides(x, y - v, ww, w[0], raw, semi, u, clut, v, hh);
+        else if (tex && y % 240 == v && pic_hd_sides(x, y, ww, hh, u, v, w[0], raw, semi, clut)) ws_rune_bg();   /* (a wide screen: its sides kept) */
         /* a plain rectangle over a whole display buffer: a fade over the picture (the loading screen before
          * a battle darkens its rune picture so, frame by frame). On the rune picture it covers the sides
          * too, or they stayed lit while the middle went dark */

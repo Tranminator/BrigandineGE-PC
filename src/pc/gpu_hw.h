@@ -30,6 +30,8 @@ void hw_pre_write(int x, int y, int w, int h);
 void hw_upload(int x, int y, int w, int h);            /* CPU -> VRAM image */
 void hw_vram_changed(int x, int y, int w, int h);      /* texels the port wrote into g_vram itself (items.c) */
 void hw_pic_strip(int x, int w, u32 tpage, u32 clut);  /* a row of a 320x240 VRAM picture was drawn */
+/* a part of an HD picture (pictures.h px_reach) as a sprite, (tx, ty) its texel at (x, y) */
+void hw_pic_rect(int x, int y, int w, int h, int r, int g, int b, int raw, int semi, const u32 hd[4], int tx, int ty);
 void hw_fill(int x, int y, int w, int h, u16 color);   /* GP0 02 / ClearImage */
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h);   /* VRAM -> VRAM */
 

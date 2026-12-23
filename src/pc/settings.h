@@ -22,6 +22,7 @@ typedef struct {
     int hd_text;                  /* 1 = text redrawn with a vector font (hardware renderer, hdtext.c) */
     int hd_font;                  /* HD text font family: 0 PT Sans Narrow, 1 Noto Sans, 2 Inter */
     int hd_castles;               /* 1 = strategy-map castles drawn from HD images in <data>/hd/castles (castles.c) */
+    int hd_pictures;              /* 1 = title, prologue, SELECT RULER, credits pictures from HD images in <data>/hd/pictures (pictures.c) */
     int hd_events;                /* 1 = event pictures drawn from HD images in <data>/hd/events (events.c) */
     int hd_portraits;             /* 1 = portraits drawn from HD images in <data>/hd/portraits (hardware renderer, portraits.c) */
     int no_time_limit;            /* 1 = the campaign has no deadline, as in Squirrel mode (timelimit.c) */

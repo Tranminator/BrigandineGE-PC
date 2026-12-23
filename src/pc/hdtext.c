@@ -1515,8 +1515,9 @@ static int line_measure(const Ent *e, const float lum[16], LineM *m) {
 }
 /* the words of an 8-bit picture (VECS with a box): light letters (luminance over 50 of 93) with a black
  * shadow (under 10) on dark sky; drawn again in Inter at the game's capitals and ink width, the shadow
- * as the game's, the sky under the old letters filled from the sky round them, each HD pixel the nearest
- * colour of the palette (0 is transparent to the HD text, its colour is taken from the nearest other) */
+ * as the game's, each HD pixel the nearest colour of the palette (0 is transparent to the HD text, its
+ * colour is taken from the nearest other). All else is transparent: the sky in the picture is a copy of
+ * the title's castle under it (drawn so, the castle shows: the HD one too, HD other pictures) */
 static int vec_make8(Ent *e, u8 *px, int K) {
     const int d = e->def, w = e->sw, h = e->sh, W = w * K, H = h * K;
     const int x0 = VECS[d].bx, y0 = VECS[d].by, bw = VECS[d].bw, bh = VECS[d].bh;
@@ -1544,27 +1545,6 @@ static int vec_make8(Ent *e, u8 *px, int K) {
     if (!kanji_line_draw(VECS[d].text, cap * K, (float)(m.r - m.l) * K, W, H, (float)(x0 + m.l) * K, (y0 + m.top + cap) * K, cov)) {
         free(cov); return 0;
     }
-    static float sky[64 * 256][3];   /* the box's sky: the old letters and shadow filled from the nearest sky in their row and column */
-    for (int j = 0; j < bh; j++) for (int i = 0; i < bw; i++) {
-        float *o = sky[j * bw + i], wsum = 0;
-        int t = e->src[(y0 + j) * w + x0 + i];
-        if (!kind[j * bw + i]) { for (int c = 0; c < 3; c++) o[c] = pal[t][c]; continue; }
-        o[0] = o[1] = o[2] = 0;
-        static const int dir[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
-        for (int q = 0; q < 4; q++) {
-            int ii = i, jj = j, n = 0;
-            do { ii += dir[q][0]; jj += dir[q][1]; n++; } while (ii >= 0 && jj >= 0 && ii < bw && jj < bh && kind[jj * bw + ii]);
-            int u = x0 + ii, v = y0 + jj;
-            if (u < 0 || v < 0 || u >= w || v >= h) continue;
-            int s = e->src[v * w + u];
-            if (LUM8(s) > 50 || LUM8(s) < 10) continue;   /* (a light cloud past the box's edge) */
-            float wt = 1.0f / (float)n;
-            for (int c = 0; c < 3; c++) o[c] += pal[s][c] * wt;
-            wsum += wt;
-        }
-        if (wsum > 0) for (int c = 0; c < 3; c++) o[c] /= wsum;
-        else for (int c = 0; c < 3; c++) o[c] = pal[t][c];
-    }
     int sub0 = 1;   /* palette 0's colour from the others */
     float best = 1e9f;
     for (int i = 1; i < 256; i++) {
@@ -1572,11 +1552,11 @@ static int vec_make8(Ent *e, u8 *px, int K) {
         if (dd < best) { best = dd; sub0 = i; }
     }
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-        int i = x / K - x0, j = y / K - y0, t = e->src[(y / K) * w + x / K];
-        if (i < 0 || j < 0 || i >= bw || j >= bh) { px[y * W + x] = (u8)(t ? t : sub0); continue; }
+        int i = x / K - x0, j = y / K - y0;
+        if (i < 0 || j < 0 || i >= bw || j >= bh) { px[y * W + x] = 0; continue; }
         float a = fminf(1.0f, cov[y * W + x]), s = x >= K && y >= K ? fminf(1.0f, cov[(y - K) * W + x - K]) : 0, col[3];
-        if (a <= 0 && s <= 0 && !kind[j * bw + i]) { px[y * W + x] = (u8)(t ? t : sub0); continue; }   /* the sky as it was */
-        for (int c = 0; c < 3; c++) col[c] = (sky[j * bw + i][c] * (1 - s) + shd[c] * s) * (1 - a) + ink[c] * a;
+        if (a < 0.5f && s < 0.5f) { px[y * W + x] = 0; continue; }   /* (sky: transparent, the castle under it shows) */
+        for (int c = 0; c < 3; c++) col[c] = a >= 0.5f ? ink[c] : shd[c];
         int bi = sub0; float bd = 1e9f;
         for (int k = 1; k < 256; k++) {
             float dd = 0; for (int c = 0; c < 3; c++) dd += (pal[k][c] - col[c]) * (pal[k][c] - col[c]);

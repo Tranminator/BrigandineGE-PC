@@ -183,7 +183,7 @@ that explains them. With a controller, B confirms and A goes back, as in the gam
 
 | Tab | Options |
 |---|---|
-| **Graphics** | VSync, Frame skip, Display (window / fullscreen), Window size (1x–4x), Widescreen, Screen fit, Internal resolution, HD text and its font, HD portraits, HD castles, HD event pictures, Shader, performance overlay |
+| **Graphics** | VSync, Frame skip, Display (window / fullscreen), Window size (1x–4x), Widescreen, Screen fit, Internal resolution, HD text and its font, HD portraits, HD castles, HD event pictures, HD other pictures, Shader, performance overlay |
 | **Sound** | Music 30%, Sound effects 100%, Movies 50% by default (the music level matches the emulator balance between music and menu sounds) |
 | **Controls** | Mouse control, game pointer, pointer speed; key and controller reference |
 | **Save** | The 10 save slots and the Autosave switch |
@@ -279,6 +279,30 @@ repository.
 - Pictures without an image keep the game's pixels. `F2` → Graphics → `?` next to the box shows the folder
   and how many images it found.
 
+### HD other pictures
+
+The game's other painted screens can be drawn from redrawn images too, at 2x and up (`F2` → Graphics →
+**HD other pictures**, on by default, `hd_pictures=` in settings.cfg): the title screen (castle, logo,
+PUSH START, menu, the menu's sword cursor), the rune wall behind NEW GAME, RECOLLECTION and the other rune menus of the title, the
+prologue's burning castle, SELECT RULER (map and rulers), the multiplayer prologue's sepia pictures and
+the ending credits' pictures. The images are not part of this repository.
+
+- Put them in `hd/pictures/` inside the data folder, named after the disc file and the picture's place
+  among its TIM images (counted from 000): `TITLE-000.jpg` (the title's castle), `TITLE-001.png` …
+  `TITLE-006.png` (006: the sword cursor), `WALL-000.jpg`, `RUIN-000.jpg`, `LORDSEL-000.png` … `LORDSEL-010.png`,
+  `OPEN_BG-000.jpg` … `OPEN_BG-005.jpg`, `STAFF_X-004.jpg` … `STAFF_X-105.jpg` (JPEG or PNG).
+- The image is the picture at a larger size (any size of the same shape), its alpha used as is (a logo or
+  a ruler cut out of its background). A wider image has the picture in its middle and what lies past its
+  sides: those are drawn in the widescreen sides (as far as the image reaches; past it the edge is
+  continued blurred, or black where the game's sides are black). The title's castle (640 pixels shown as
+  320) counts as 320 wide: e.g. 1920x1440 for the picture alone, wider for its sides; its fade-in and flash
+  apply to the sides too.
+- The picture is recognised by its pixels when the game loads it, also after loading a save state. Fades
+  the game makes with the picture's palette (the rune wall darkening, the credits) apply to the HD image.
+- Words the HD text redraws keep their HD letters (the title's "©E3 Staff").
+- Pictures without an image keep the game's pixels. `F2` → Graphics → `?` next to the box shows the folder
+  and how many images it found.
+
 ### Widescreen
 
 `F2` → Graphics → **Widescreen**: 16:9 or 16:10, needs an internal resolution of 2x or more.
@@ -290,8 +314,8 @@ repository.
   completed. DOMAIN and SELECT RULER run full width too.
 - Event pictures (story scenes, quest reports) and the title screen's castle are 4:3 images: their sides
   are filled from the picture's own edges, mirrored, blurred and darkened (the title's black bands too),
-  and fade with the picture. With HD event pictures 16:9 images bring their own sides instead. Movies
-  stay 4:3.
+  and fade with the picture. With HD event pictures 16:9 images bring their own sides instead, and so do
+  the burning castle, the rune wall and the multiplayer prologue with HD other pictures. Movies stay 4:3.
 
 ### Display shaders
 
@@ -481,7 +505,7 @@ between this port and emulators.
 | Path | What |
 |---|---|
 | `tools/recomp.py` | MIPS → C recompiler (function discovery, jump tables, patch trampolines, overlays) |
-| `src/pc/` | Runtime (`rt.c`), fallback interpreter (`interp.c`), GTE (`gte.c`), software GPU (`gpu.c`), hardware renderer (`gpu_hw.c`), HD text (`hdtext.c`), HD portraits (`portraits.c`), HD castles (`castles.c`), HD event pictures (`events.c`), audio mixer + XA-ADPCM (`audio.c`), SPU synth + VAB/SEQ player + reverb (`spu.c`), STR movie player (`movie.c`) + MDEC decoder (`mdec.c`), HLE (`hle_*.c`), SDL (`platform.c`), settings window (`ui.cpp`) |
+| `src/pc/` | Runtime (`rt.c`), fallback interpreter (`interp.c`), GTE (`gte.c`), software GPU (`gpu.c`), hardware renderer (`gpu_hw.c`), HD text (`hdtext.c`), HD portraits (`portraits.c`), HD castles (`castles.c`), HD event pictures (`events.c`), HD other pictures (`pictures.c`), audio mixer + XA-ADPCM (`audio.c`), SPU synth + VAB/SEQ player + reverb (`spu.c`), STR movie player (`movie.c`) + MDEC decoder (`mdec.c`), HLE (`hle_*.c`), SDL (`platform.c`), settings window (`ui.cpp`) |
 | `src/pc/hle_list.txt` | Which PsyQ / game functions are replaced natively |
 | `decomp/` | splat configs, symbols, struct headers, first hand-decompiled C |
 | `docs/` | Plan, disc layout, mouse, gameplay option notes |
@@ -499,7 +523,8 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 `BRIG_FF_SPEED` (2/3/4, 0 = unlimited), `BRIG_SHADER=<name>`, `BRIG_SHADER_CFG=<file>`, `BRIG_HD_PORTRAIT`
 (0/1), `BRIG_HD_PORTRAITS=<folder>` (where the HD portraits are read from), `BRIG_HD_CASTLE` (0/1),
 `BRIG_HD_CASTLES=<folder>` (where the HD castles are read from), `BRIG_HD_EVENT` (0/1),
-`BRIG_HD_EVENTS=<folder>` (where the HD event pictures are read from).
+`BRIG_HD_EVENTS=<folder>` (where the HD event pictures are read from), `BRIG_HD_PICTURE` (0/1),
+`BRIG_HD_PICTURES=<folder>` (where the HD other pictures are read from).
 
 <details>
 <summary><b>Debug and test variables</b></summary>
@@ -513,7 +538,9 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `BRIG_PT_TRACE=1` | HD portraits (recognised, read, overwritten) |
 | `BRIG_CS_TRACE=1` | HD castles (cells found in SR_MAP.BIN, images read, each cell's first draw) |
 | `BRIG_EV_TRACE=1` | HD event pictures (the picture each screen buffer gets, uploads that are no picture, images read) |
+| `BRIG_PX_TRACE=1` | HD other pictures (recognised, read, overwritten, drawn with another palette) |
 | `BRIG_UPTRACE=1` | Every VRAM upload (place, size, hash) |
+| `BRIG_SPRTRACE=1` | Big textured sprites and polygons (pictures drawn from VRAM: place, UV, CLUT, texture page) |
 | `BRIG_LAYTRACE=<vblank>` | Each HD glyph laid out in that frame (place, advance, line decisions) |
 | `BRIG_CDTRACE=1` | CD commands |
 | `BRIG_SNDTRACE=1` | libsnd calls and active SPU voices |

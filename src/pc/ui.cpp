@@ -19,6 +19,7 @@ extern "C" {
 #include "portraits.h"
 #include "castles.h"
 #include "events.h"
+#include "pictures.h"
 #include "state.h"
 #include "cheats.h"
 void platform_apply_video(void);
@@ -333,6 +334,30 @@ static void tab_graphics(void) {
             help_point("Found", t);
             help_note("Needs Internal resolution 2x or more. The images are not part of the game or of this "
                       "port: you supply them.");
+        });
+
+        ImGui::BeginDisabled(cur_s < 2);
+        bool hpx = g_settings.hd_pictures != 0;
+        if (ImGui::Checkbox("HD other pictures", &hpx)) { g_settings.hd_pictures = hpx; settings_apply(); }
+        ImGui::EndDisabled();
+        static int px_have = -1; static Uint32 px_when;
+        if (px_have < 0 || SDL_GetTicks() - px_when > 2000) { px_count(&px_have); px_when = SDL_GetTicks(); }
+        int px_all = px_count(nullptr);
+        help("pictures", "HD other pictures", [px_all] {
+            help_text("The game's other painted pictures are drawn from large redrawn images: the title "
+                      "screen (castle, logo, menu), the rune wall of NEW GAME and RECOLLECTION, the prologue's "
+                      "burning castle, SELECT RULER's map and rulers, the multiplayer prologue's and the "
+                      "ending credits' sepia pictures.");
+            help_point("Where the images go", px_dir());
+            char t[400];
+            snprintf(t, sizeof t, "%d of %d pictures have an image there, named after the game's file and the "
+                     "picture's place in it: TITLE-000.jpg, TITLE-001.png, WALL-000.jpg, RUIN-000.jpg, "
+                     "OPEN_BG-NNN.jpg, LORDSEL-NNN.png, STAFF_X-NNN.jpg. An image wider than the picture has "
+                     "the picture in its middle and gives the widescreen sides; transparency comes from the "
+                     "image's own alpha.", px_have, px_all);
+            help_point("Found", t);
+            help_note("Needs Internal resolution 2x or more. The images are not part of the game or of this "
+                      "port: you supply them. A picture without its image keeps the game's pixels.");
         });
     }
 

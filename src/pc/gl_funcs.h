@@ -34,6 +34,8 @@ typedef unsigned long long GLuint64;
 #define GL_TEXTURE0 0x84C0
 #define GL_TEXTURE1 0x84C1
 #define GL_TEXTURE2 0x84C2
+#define GL_TEXTURE3 0x84C3
+#define GL_TEXTURE4 0x84C4
 #define GL_VERTEX_SHADER 0x8B31
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_COMPILE_STATUS 0x8B81
@@ -129,6 +131,7 @@ typedef unsigned long long GLuint64;
     X(void, DeleteTextures, (GLsizei, const GLuint *)) \
     X(void, VertexAttribIPointer, (GLuint, GLint, GLenum, GLsizei, const void *)) \
     X(void, BufferSubData, (GLenum, GLsizeiptr, GLsizeiptr, const void *)) \
+    X(void, Uniform3f, (GLint, GLfloat, GLfloat, GLfloat)) \
     X(void, Uniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Uniform4i, (GLint, GLint, GLint, GLint, GLint)) \
     X(void, GetIntegerv, (GLenum, GLint *)) \

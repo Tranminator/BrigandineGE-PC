@@ -17,7 +17,7 @@ FetchContent_MakeAvailable(imgui)
 set(IMGUI_SRC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
-# stb_image (public domain / MIT) for the HD portrait PNGs (portraits.c), pinned
+# stb_image (public domain / MIT) for the HD images: portraits, castles (PNG), event pictures (JPEG / PNG), pinned
 FetchContent_Declare(stb GIT_REPOSITORY https://github.com/nothings/stb.git GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7)
 FetchContent_MakeAvailable(stb)
 

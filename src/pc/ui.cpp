@@ -18,6 +18,7 @@ extern "C" {
 #include "hdtext.h"
 #include "portraits.h"
 #include "castles.h"
+#include "events.h"
 #include "state.h"
 #include "cheats.h"
 void platform_apply_video(void);
@@ -310,6 +311,28 @@ static void tab_graphics(void) {
             help_point("Found", t);
             help_note("Needs Internal resolution 2x or more. The images are not part of the game or of this "
                       "port: you supply them. A castle without its image keeps the game's pixels.");
+        });
+
+        ImGui::BeginDisabled(cur_s < 2);
+        bool he = g_settings.hd_events != 0;
+        if (ImGui::Checkbox("HD event pictures", &he)) { g_settings.hd_events = he; settings_apply(); }
+        ImGui::EndDisabled();
+        static int ev_have = -1; static Uint32 ev_when;
+        if (ev_have < 0 || SDL_GetTicks() - ev_when > 2000) { ev_count(&ev_have); ev_when = SDL_GetTicks(); }
+        int ev_all = ev_count(nullptr);
+        help("events", "HD event pictures", [ev_all] {
+            help_text("The story's event pictures are drawn from large redrawn images instead of the game's "
+                      "320x240 ones. The text box, portraits and fades stay the game's, drawn over them.");
+            help_point("Widescreen", "A 16:9 image fills the whole screen: its middle 4:3 is the picture, "
+                       "what is left and right of it the sides (no mirrored, blurred sides). A 4:3 image "
+                       "keeps those.");
+            help_point("Where the images go", ev_dir());
+            char t[260];
+            snprintf(t, sizeof t, "%d of %d pictures have an image there (NNN.jpg or NNN.png, 000 to %03d, numbered "
+                     "as in ETC/VISUAL.BIN). Pictures without one keep the game's pixels.", ev_have, ev_all, ev_all - 1);
+            help_point("Found", t);
+            help_note("Needs Internal resolution 2x or more. The images are not part of the game or of this "
+                      "port: you supply them.");
         });
     }
 

@@ -21,6 +21,7 @@
 #include "hdtext.h"
 #include "portraits.h"
 #include "castles.h"
+#include "events.h"
 #include "gl_funcs.h"
 #include "state.h"
 #include <SDL.h>
@@ -276,7 +277,11 @@ static const char FS_SIDE[] =
     "#version 330 core\n"
     "uniform sampler2D u_src; uniform sampler2D u_pic; uniform ivec4 u_area;\n"   /* source x0, y0 (native) | E | scale */
     "uniform usampler2D u_vram; uniform int u_kind; uniform ivec4 u_p8; uniform int u_p8clut;\n"
+    "uniform sampler2D u_hd; uniform float u_hds;\n"   /* an HD event picture and its reach past each side (0: none) */
+    "uniform int u_pass; uniform sampler2D u_fade;\n"  /* 1: the fade fit (1x1) | 0: the screen, the fit in u_fade */
     "out vec4 o;\n"
+    "vec3 fade(vec3 c, float f, vec3 k, bool sub) { return sub ? clamp(c - k, 0.0, 1.0) : c * f; }\n"
+    "vec3 hd(float x, float y) { return texture(u_hd, vec2((x + u_hds) / (320.0 + 2.0 * u_hds), y / 240.0)).rgb; }\n"
     "uint vram(int x, int y) { return texelFetch(u_vram, ivec2(x & 1023, y & 511), 0).r; }\n"
     "vec3 at(float x, float y) {\n"                   /* the bare picture: no text box, no portrait, no text */
     "  int px = int(clamp(x, 0.0, 319.0)), py = int(clamp(y, 0.0, 239.0));\n"
@@ -288,22 +293,59 @@ static const char FS_SIDE[] =
     "  uint t = vram((u_p8clut & 63) * 16 + int((w >> uint((u & 1) * 8)) & 255u), (u_p8clut >> 6) & 511);\n"
     "  return vec3(float(t & 31u), float((t >> 5) & 31u), float((t >> 10) & 31u)) * 8.0 / 255.0;\n"
     "}\n"
+    /* fades are drawn over the picture too: the shown against the bare picture on the upper half (no
+     * text box or portraits there), 32 points. A fade scales the colours (f) or takes a colour off them
+     * (k: the event pictures' fades, the dark parts go black first) or adds one (a flash): whichever
+     * fits them better */
+    "vec3 shown(int S, int n) { ivec2 q = ivec2(20 + (n & 7) * 40, 8 + (n >> 3) * 30);\n"
+    "  return texelFetch(u_src, (u_area.xy + q) * S + S / 2, 0).rgb; }\n"
+    "vec3 bare(int n) { return at(float(20 + (n & 7) * 40), float(8 + (n >> 3) * 30)); }\n"
+    "void fade_fit(int S, out float f, out vec3 k, out bool sub) {\n"
+    "  vec3 a = vec3(0.0), b = vec3(0.0), ks = vec3(0.0), kn = vec3(0.0);\n"
+    "  for (int n = 0; n < 32; n++) {\n"
+    "    vec3 sh = shown(S, n), bb = bare(n);\n"
+    "    a += sh; b += bb;\n"
+    "    vec3 w = step(0.004, sh) * step(sh, vec3(0.996));\n"   /* not cut at black or white */
+    "    ks += (bb - sh) * w; kn += w;\n"
+    "  }\n"
+    "  f = dot(b, vec3(1.0)) > 0.5 ? clamp(dot(a, vec3(1.0)) / dot(b, vec3(1.0)), 0.0, 1.5) : 1.0;\n"
+    "  k = mix(vec3(1.0), ks / max(kn, vec3(1.0)), step(0.5, kn));\n"
+    "  float em = 0.0, es = 0.0;\n"
+    "  for (int n = 0; n < 32; n++) {\n"
+    "    vec3 sh = shown(S, n), bb = bare(n);\n"
+    "    em += dot(abs(clamp(bb * f, 0.0, 1.0) - sh), vec3(1.0));\n"
+    "    es += dot(abs(clamp(bb - k, 0.0, 1.0) - sh), vec3(1.0));\n"
+    "  }\n"
+    "  sub = es < em - 0.01;\n"
+    "}\n"
     "void main() {\n"
     "  int S = u_area.w; float E = float(u_area.z);\n"
     "  vec2 n = gl_FragCoord.xy / float(S);\n"
     "  float x = n.x - E, y = n.y;\n"
-    "  if (x >= 0.0 && x < 320.0) {\n"
+    "  if (u_pass == 0 && x >= 0.0 && x < 320.0) {\n"
     "    o = vec4(texelFetch(u_src, ivec2(u_area.x * S, u_area.y * S) + ivec2(gl_FragCoord.xy) - ivec2(u_area.z * S, 0), 0).rgb, 1.0);\n"
     "    return;\n"
     "  }\n"
-    "  float f = 1.0;\n"                               /* fades are drawn over the picture too: the shown */
-    "  { float a = 0.0, b = 0.0;\n"                    /* / bare brightness on the upper half (no text box */
-    "    for (int j = 0; j < 4; j++) for (int i = 0; i < 8; i++) {\n"   /* or portraits there) */
-    "      ivec2 q = ivec2(20 + i * 40, 8 + j * 30);\n"
-    "      a += dot(texelFetch(u_src, (u_area.xy + q) * S + S / 2, 0).rgb, vec3(1.0));\n"
-    "      b += dot(at(float(q.x), float(q.y)), vec3(1.0)); }\n"
-    "    if (b > 0.5) f = clamp(a / b, 0.0, 1.5); }\n"
+    "  float f = 1.0; vec3 k = vec3(0.0); bool sub = false;\n"
+    "  if (u_pass == 1) {\n"                          /* once a frame, into a 1x1 texture: the fade */
+    "    fade_fit(S, f, k, sub);\n"
+    "    o = vec4(sub ? 0.0 : (min(f, 1.49) * 170.0 + 1.0) / 255.0, (k + 1.0) * 0.5);\n"   /* (1.0 exact) */
+    "    return;\n"
+    "  }\n"
+    "  { vec4 t = texelFetch(u_fade, ivec2(0, 0), 0);\n"
+    "    sub = t.r < 0.5 / 255.0; f = (t.r * 255.0 - 1.0) / 170.0; k = t.gba * 2.0 - 1.0; }\n"
     "  float d = x < 0.0 ? -x : x - 320.0;\n"          /* native pixels out from the picture's edge */
+    "  if (u_hds > 0.0) {\n"                            /* the HD picture's own sides (fades as the middle) */
+    "    if (d <= u_hds) { o = vec4(fade(hd(x, y), f, k, sub), 1.0); return; }\n"
+    "    float e = d - u_hds, xm = x < 0.0 ? -u_hds + e : 320.0 + u_hds - e;\n"   /* past them: mirrored, */
+    "    float r = 4.0 + e * 0.6;\n"                                             /* blurred, darker */
+    "    vec3 c = vec3(0.0);\n"
+    "    for (int j = -4; j <= 4; j++) for (int i = -4; i <= 4; i++)\n"
+    "      c += hd(xm + float(i) * r / 4.0, clamp(y + float(j) * r / 4.0, 0.0, 240.0));\n"
+    "    float t = clamp(e / max(E - u_hds, 1.0), 0.0, 1.0);\n"
+    "    o = vec4(fade(c / 81.0, f, k, sub) * mix(1.0, 0.3, sqrt(t)), 1.0);\n"
+    "    return;\n"
+    "  }\n"
     "  float sx = x < 0.0 ? d : 319.0 - d;\n"          /* mirrored about the edge */
     "  float r = 4.0 + d * 0.6;\n"                     /* blur radius, wider further out */
     "  vec3 c = vec3(0.0);\n"
@@ -311,9 +353,21 @@ static const char FS_SIDE[] =
     "    c += at(sx + float(i) * r / 4.0, y + float(j) * r / 4.0);\n"
     "  c /= 81.0;\n"
     "  float t = clamp(d / E, 0.0, 1.0);\n"
-    "  o = vec4(c * f * mix(0.8, 0.25, sqrt(t)), 1.0);\n"
+    "  o = vec4(fade(c, f, k, sub) * mix(0.8, 0.25, sqrt(t)), 1.0);\n"
     "}\n";
-static GLuint s_side_prog; static GLint us_src, us_pic, us_area, us_vram, us_kind, us_p8, us_p8clut;
+static GLuint s_side_prog; static GLint us_src, us_pic, us_area, us_vram, us_kind, us_p8, us_p8clut, us_hd, us_hds, us_pass, us_fade;
+static GLuint s_fade_tex, s_fade_fbo;   /* the fade fit of the frame (FS_SIDE pass 1) */
+/* an HD event picture (events.c) over the game's in the scaled VRAM, as it is uploaded: the 320 pixels
+ * of the buffer from the middle of the HD image (its height the 240 rows) */
+static const char FS_EVHD[] =
+    "#version 330 core\n"
+    "uniform sampler2D u_hd; uniform vec3 u_g;\n"     /* the buffer's first row (scaled pixels) | scale | reach */
+    "out vec4 o;\n"
+    "void main() {\n"
+    "  vec2 n = vec2(gl_FragCoord.x, gl_FragCoord.y - u_g.x) / u_g.y;\n"
+    "  o = vec4(texture(u_hd, vec2((n.x + u_g.z) / (320.0 + 2.0 * u_g.z), n.y / 240.0)).rgb, 1.0);\n"
+    "}\n";
+static GLuint s_evhd_prog; static GLint ue_hd, ue_g;
 /* the title's castle with widescreen on: a 640x240 picture (hi-res mode) the game uploads every frame,
  * with black bands of its own above and below (rows outside u_rows). The sides and the bands are filled
  * from the picture as shown (fades and flashes included), as the event pictures' sides: mirrored about
@@ -748,6 +802,7 @@ static void resync(void) {
     free(s_sides); s_sides = NULL;
     ht_on_reset();
     pt_on_reset();
+    ev_on_reset();
 }
 
 static inline int ready(void) {
@@ -772,6 +827,9 @@ static void free_targets(void) {
         if (s_pic_tex[i]) glDeleteTextures(1, &s_pic_tex[i]);
         s_pic_fbo[i] = s_pic_tex[i] = 0;
     }
+    if (s_fade_fbo) glDeleteFramebuffers(1, &s_fade_fbo);
+    if (s_fade_tex) glDeleteTextures(1, &s_fade_tex);
+    s_fade_fbo = s_fade_tex = 0;
     s_fbo = s_scaled = s_disp_fbo = s_disp = s_tmp_fbo = s_tmp = 0;
     s_disp_w = s_disp_h = s_tmp_w = s_tmp_h = 0;
 }
@@ -804,6 +862,8 @@ static int init_once(void) {
     s_prog = build(VS, FS);
     s_copy_prog = build(VS, FS_COPY);
     s_side_prog = build(VS_SIDE, FS_SIDE);
+    s_evhd_prog = build(VS_SIDE, FS_EVHD);
+    ue_hd = glGetUniformLocation(s_evhd_prog, "u_hd"); ue_g = glGetUniformLocation(s_evhd_prog, "u_g");
     s_hpfill_prog = build(VS_SIDE, FS_HPFILL);
     s_hpshow_prog = build(VS_SIDE, FS_HPSHOW);
     uh_src = glGetUniformLocation(s_hpfill_prog, "u_src"); uh_area = glGetUniformLocation(s_hpfill_prog, "u_area");
@@ -831,6 +891,10 @@ static int init_once(void) {
     us_kind = glGetUniformLocation(s_side_prog, "u_kind");
     us_p8 = glGetUniformLocation(s_side_prog, "u_p8");
     us_p8clut = glGetUniformLocation(s_side_prog, "u_p8clut");
+    us_hd = glGetUniformLocation(s_side_prog, "u_hd");
+    us_hds = glGetUniformLocation(s_side_prog, "u_hds");
+    us_pass = glGetUniformLocation(s_side_prog, "u_pass");
+    us_fade = glGetUniformLocation(s_side_prog, "u_fade");
     u_vram = glGetUniformLocation(s_prog, "u_vram");
     u_mode = glGetUniformLocation(s_prog, "u_mode");
     u_pass = glGetUniformLocation(s_prog, "u_pass");
@@ -884,6 +948,7 @@ int hw_set_scale(int scale) {
     s_need_resync = 1;
     ht_set_scale(scale);
     pt_set_scale(scale);
+    ev_set_scale(scale);
     cs_set_scale(scale);
     rt_log("[hw] hardware renderer on, %dx (%dx%d)", scale, VRAM_W * scale, VRAM_H * scale);
     return s_scale;
@@ -1471,6 +1536,32 @@ void hw_pic_strip(int x, int w, u32 tpage, u32 clut) {
     s_strip_clut = (int)clut;
 }
 void ws_other_draw(void);   /* widescreen.c */
+/* an event picture just uploaded into display buffer b: its HD picture over the game's (events.h) */
+static void ev_draw(int b) {
+    unsigned tex; float side;
+    if (!s_evhd_prog || !ev_lookup(b, &tex, &side)) return;
+    int S = s_scale;
+    glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
+    glViewport(0, b * 240 * S, 320 * S, 240 * S);
+    glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+    glColorMask(1, 1, 1, 0);                        /* (alpha holds the mask bit: the game's) */
+    glUseProgram(s_evhd_prog);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glUniform1i(ue_hd, 0);
+    glUniform3f(ue_g, (float)(b * 240 * S), (float)S, side);
+    Vert q[6]; memset(q, 0, sizeof q);
+    float xy[6][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+    for (int i = 0; i < 6; i++) { q[i].x = xy[i][0]; q[i].y = xy[i][1]; }
+    glBindVertexArray(s_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
+    draw_verts(q, 6);
+    glUseProgram(0);
+    glBindVertexArray(0);
+    glColorMask(1, 1, 1, 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    wide_from_vram(rc_make(0, b * 240, 320, 240));
+}
 /* a write into the display buffers (an upload, a fill, a copy) changes the picture there */
 static void ws_note_write(int x, int y, int w, int h) { if (x < WS_BUF_W && y < WS_BUF_H && w * h > 16) ws_other_draw(); }
 void hw_upload(int x, int y, int w, int h) {
@@ -1491,6 +1582,8 @@ void hw_upload(int x, int y, int w, int h) {
     copy_native_to_scaled(r);
     ht_on_upload(x, y, w, h);
     pt_on_upload(x, y, w, h);
+    int evb = ev_on_upload(x, y, w, h);
+    if (evb >= 0) ev_draw(evb);
     if (g_ws_extra > 0 && x == 0 && w == 320 && h == 240 && (y == 0 || y == 240)) {
         int b = y / 240, S = s_scale;
         if (!s_pic_tex[b]) s_pic_tex[b] = make_rgba_target(320, 240, &s_pic_fbo[b], 0);
@@ -1725,6 +1818,10 @@ int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
             s_disp = make_rgba_target(tw, th, &s_disp_fbo, 0);
             s_disp_w = tw; s_disp_h = th;
         }
+        /* (textures made before any is bound for the draw: making one binds it) */
+        if (!s_fade_tex) s_fade_tex = make_rgba_target(1, 1, &s_fade_fbo, 0);
+        unsigned evt = 0; float evs = 0;   /* an HD event picture: its own sides */
+        if (kind != 0 || !ev_lookup(g_gpu.disp_y / 240, &evt, &evs)) evs = 0;
         glBindFramebuffer(GL_FRAMEBUFFER, s_disp_fbo);
         glViewport(0, 0, tw, th);
         glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
@@ -1746,14 +1843,32 @@ int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
         glUniform4i(us_p8, s_strip_lx, s_strip_ltp, s_strip_rx, s_strip_rtp);
         glUniform1i(us_p8clut, s_strip_clut);
         glUniform4i(us_area, g_gpu.disp_x, g_gpu.disp_y, E, S);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, evs > 0 ? evt : 0);
+        glActiveTexture(GL_TEXTURE0);
+        glUniform1i(us_hd, 3);
+        glUniform1f(us_hds, evs);
         Vert q[6]; memset(q, 0, sizeof q);
         float xy[6][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
         for (int i = 0; i < 6; i++) { q[i].x = xy[i][0]; q[i].y = xy[i][1]; }
         glBindVertexArray(s_vao);
         glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, s_fade_fbo);   /* the fade, once */
+        glViewport(0, 0, 1, 1);
+        glUniform1i(us_pass, 1);
+        draw_verts(q, 6);
+        glBindFramebuffer(GL_FRAMEBUFFER, s_disp_fbo);
+        glViewport(0, 0, tw, th);
+        glUniform1i(us_pass, 0);
+        glActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D, s_fade_tex);
+        glActiveTexture(GL_TEXTURE0);
+        glUniform1i(us_fade, 4);
         draw_verts(q, 6);
         glUseProgram(0);
         glBindVertexArray(0);
+        glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, 0);
+        glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, 0); glActiveTexture(GL_TEXTURE0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         *tex = s_disp; *w = tw; *h = th;
         s_last_wide = 1;

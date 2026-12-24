@@ -2,7 +2,8 @@
  *
  * The title logos, banner, lettering and sword cursor (ETC/TITLE.BIN), the rune wall of NEW GAME (WALL.TIM), the burning castle of the
  * prologue (RUIN.BIN), the prologue's sepia pictures (OPEN_BG.BIN), SELECT RULER's map and rulers
- * (LORDSEL.BIN) and the ending credits' sepia pictures (STAFF_X.BIN). Like the portraits
+ * (LORDSEL.BIN), the ending credits' sepia pictures (STAFF_X.BIN) and, of the UI sheet STAY.BIN, the
+ * strategy map's flag and its Attack / Organize plates (parts: <FILE>-<NNN>-<name>). Like the portraits
  * (portraits.h): every 8-bit or 4-bit image of those files is hashed at start, an upload with the same
  * pixels is that image, and a primitive sampling it is drawn from an HD image (user-supplied,
  * outside git): <data folder>/hd/pictures/<FILE>-<NNN>.png|.jpg (FILE without extension, NNN the

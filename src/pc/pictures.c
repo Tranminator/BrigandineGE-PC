@@ -9,7 +9,12 @@
  * The HD file is read on a worker thread when the picture is uploaded, cut to the render scale (area
  * average). A file wider than the picture keeps its sides (whole picture texels of them): the texture
  * covers them, the lookup maps the picture into its middle. Until it is ready the game's
- * pixels are drawn. The GL texture is made on the GL thread at the first lookup. */
+ * pixels are drawn. The GL texture is made on the GL thread at the first lookup.
+ *
+ * A sheet of many small pieces (STAY.BIN's UI atlas) has no HD file of its own: only listed parts of
+ * it have (PARTS: a rect of the sheet and the palette it is drawn with), <FILE>-<NNN>-<name>. A
+ * drawing whose texels lie in a part's rect, with that part's palette (or a fade of it), is drawn
+ * from the part's file; any other drawing from the sheet keeps the game's pixels. */
 #include "pictures.h"
 #include "gpu.h"
 #include "hle.h"
@@ -28,8 +33,22 @@
 static const char *const SRC[][2] = {     /* disc file, name of its HD files */
     { "ETC\\TITLE.BIN", "TITLE" },   { "ETC\\WALL.TIM", "WALL" },       { "ETC\\RUIN.BIN", "RUIN" },
     { "ETC\\OPEN_BG.BIN", "OPEN_BG" }, { "ETC\\LORDSEL.BIN", "LORDSEL" }, { "ETC\\STAFF_X.BIN", "STAFF_X" },
+    { "ETC\\STAY.BIN", "STAY" },
 };
 #define NSRC (int)(sizeof SRC / sizeof SRC[0])
+
+/* parts of a sheet with HD files (texels of the sheet); the palette is a CLUT row of a TIM of the
+ * same file (pnum, prow: 16 entries) */
+static const struct { const char *file; int num, x, y, w, h, pnum, prow; const char *name; } PARTS[] = {
+    /* the strategy map's flag (scroll, its tip and two tassels: 4 pieces), the border in the player
+     * kingdom's colour: STAY.BIN TIM 1 rows 6..11 */
+    { "STAY", 0, 304, 0, 112, 40, 1, 6, "flag-1" },  { "STAY", 0, 304, 0, 112, 40, 1, 7, "flag-2" },
+    { "STAY", 0, 304, 0, 112, 40, 1, 8, "flag-3" },  { "STAY", 0, 304, 0, 112, 40, 1, 9, "flag-4" },
+    { "STAY", 0, 304, 0, 112, 40, 1, 10, "flag-5" }, { "STAY", 0, 304, 0, 112, 40, 1, 11, "flag-6" },
+    /* the carved plates under it */
+    { "STAY", 0, 424, 88, 46, 12, 0, 14, "attack" }, { "STAY", 0, 424, 104, 46, 12, 0, 14, "organize" },
+};
+#define NPARTS (int)(sizeof PARTS / sizeof PARTS[0])
 
 #define NP 512                       /* 8-bit and 4-bit images of those files */
 typedef struct {
@@ -40,6 +59,9 @@ typedef struct {
     u64 probe;                       /* 8 words of the middle row from w8/8 (state-load scan) */
     u16 pal[256]; int ncol;          /* its palette (CLUT entries in the TIM) */
     int twin;                        /* another picture with the same pixels (palette decides), -1 none */
+    int parts;                       /* a sheet: only its parts have HD files (count) */
+    int part;                        /* a part: 1 + its PARTS index; then num is the sheet's, the rect */
+    int parent, ox, oy;              /* the sheet's picture and the part's place in it (texels) */
 } Pic;
 static Pic s_pic[NP];
 static int s_n;
@@ -86,7 +108,9 @@ static FILE *open_hd(int id) {
     static const char *const ext[] = { "png", "jpg", "jpeg" };
     char p[1200];
     for (int e = 0; e < 3; e++) {
-        snprintf(p, sizeof p, "%s%s-%03d.%s", s_dir, SRC[s_pic[id].src][1], s_pic[id].num, ext[e]);
+        const Pic *P = &s_pic[id];
+        if (P->part) snprintf(p, sizeof p, "%s%s-%03d-%s.%s", s_dir, SRC[P->src][1], P->num, PARTS[P->part - 1].name, ext[e]);
+        else snprintf(p, sizeof p, "%s%s-%03d.%s", s_dir, SRC[P->src][1], P->num, ext[e]);
         FILE *f = fopen(p, "rb");
         if (f) return f;
     }
@@ -96,10 +120,12 @@ static FILE *open_hd(int id) {
 int px_count(int *have) {
     if (have) {
         int n = 0;
-        for (int i = 0; i < s_n; i++) { FILE *f = open_hd(i); if (f) { n++; fclose(f); } }
+        for (int i = 0; i < s_n; i++) { if (s_pic[i].parts) continue; FILE *f = open_hd(i); if (f) { n++; fclose(f); } }
         *have = n;
     }
-    return s_n;
+    int n = 0;
+    for (int i = 0; i < s_n; i++) n += !s_pic[i].parts;     /* (a sheet counts as its parts) */
+    return n;
 }
 
 /* the TIMs of one file, counted as tools/ and the HD file names count them: a TIM header at any
@@ -114,6 +140,9 @@ static void read_file(int src) {
     if (!d) return;
     for (u32 s = 0; s < (size + 2047) / 2048; s++) disc_read_sector(lba + s, d + s * 2048);
     u32 o = 0; int num = 0;
+    enum { NT = 64 };
+    u32 coff[NT] = { 0 }; int cw[NT] = { 0 }, ch[NT] = { 0 }, pic_of[NT];   /* each TIM's CLUT, its picture */
+    for (int k = 0; k < NT; k++) pic_of[k] = -1;
     while (o + 20 <= size && s_n < NP) {
         u32 m, fl; memcpy(&m, d + o, 4); memcpy(&fl, d + o + 4, 4);
         if (m != 0x10 || (fl & ~0xFu) || (fl & 7) > 3) { o += 4; continue; }
@@ -123,6 +152,7 @@ static void read_file(int src) {
             memcpy(&L, d + p, 4); memcpy(hdr, d + p + 4, 8);
             if (L < 12 || L > 70000 || !hdr[2] || !hdr[3] || hdr[2] > 1024 || p + L > size) { o += 4; continue; }
             clut = d + p + 12; cn = hdr[2];
+            if (num < NT) { coff[num] = p + 12; cw[num] = hdr[2]; ch[num] = hdr[3]; }
             p += L;
         }
         if (p + 12 > size) { o += 4; continue; }
@@ -141,10 +171,27 @@ static void read_file(int src) {
             P->hash = rect_hash(px, ww, ww, hh);
             P->probe = fnv(0xcbf29ce484222325ULL, px + (size_t)(hh / 2) * ww + ww / 4, 16);
             P->twin = -1;
+            if (num < NT) pic_of[num] = s_n;
             s_n++;
         }
         num++;
         o = p + L;
+    }
+    for (int k = 0; k < NPARTS && s_n < NP; k++) {
+        if (strcmp(PARTS[k].file, SRC[src][1])) continue;
+        int sh = PARTS[k].num < NT ? pic_of[PARTS[k].num] : -1, pn = PARTS[k].pnum, pr = PARTS[k].prow;
+        if (sh < 0 || pn >= NT || cw[pn] < 16 || pr >= ch[pn]) continue;
+        Pic *S = &s_pic[sh], *P = &s_pic[s_n];
+        if (PARTS[k].x + PARTS[k].w > S->w8 || PARTS[k].y + PARTS[k].h > S->h) continue;
+        memset(P, 0, sizeof *P);
+        P->src = src; P->num = PARTS[k].num; P->tpw = S->tpw;
+        P->w8 = PARTS[k].w; P->h = PARTS[k].h;
+        P->ncol = 16;
+        memcpy(P->pal, d + coff[pn] + (size_t)pr * cw[pn] * 2, 32);
+        P->twin = -1;
+        P->part = k + 1; P->parent = sh; P->ox = PARTS[k].x; P->oy = PARTS[k].y;
+        S->parts++;
+        s_n++;
     }
     free(d);
 }
@@ -161,9 +208,9 @@ void px_init(void) {
     for (int s = 0; s < NSRC; s++) read_file(s);
     for (int i = 0; i < s_n; i++)
         for (int j = 0; j < s_n; j++)
-            if (i != j && s_pic[i].hash == s_pic[j].hash && s_pic[i].tpw == s_pic[j].tpw) s_pic[i].twin = j;
+            if (i != j && !s_pic[i].part && !s_pic[j].part && s_pic[i].hash == s_pic[j].hash && s_pic[i].tpw == s_pic[j].tpw) s_pic[i].twin = j;
     int have = 0; px_count(&have);
-    rt_log("[pictures] %d pictures, %d HD files in %s", s_n, have, s_dir);
+    rt_log("[pictures] %d pictures, %d HD files in %s", px_count(NULL), have, s_dir);
 }
 
 /* ---------------------------------------------------------------- registry */
@@ -177,12 +224,16 @@ static void reg_drop(int x, int y, int w, int h) {
     }
 }
 static void queue_load(int id);
+static void queue_pic(int id) {          /* a sheet: its parts */
+    if (!s_pic[id].parts) { queue_load(id); return; }
+    for (int i = 0; i < s_n; i++) if (s_pic[i].part && s_pic[i].parent == id) queue_load(i);
+}
 static void reg_add(int x, int y, int w, int h, int id) {
     reg_drop(x, y, w, h);
     if (s_nreg == NREG) s_reg[0] = s_reg[--s_nreg];
     s_reg[s_nreg++] = (Reg){ x, y, w, h, id };
     if (s_trace) rt_log("[pictures] %s-%03d uploaded at %d,%d (%dx%d)", SRC[s_pic[id].src][1], s_pic[id].num, x, y, w * s_pic[id].tpw, h);
-    if (s_on) queue_load(id);
+    if (s_on) queue_pic(id);
 }
 
 void px_on_upload(int x, int y, int w, int h) {
@@ -190,7 +241,7 @@ void px_on_upload(int x, int y, int w, int h) {
     if (!s_n || x + w > VRAM_W || y + h > VRAM_H) return;
     u64 hh = 0; int have = 0;
     for (int i = 0; i < s_n; i++) {
-        if (s_pic[i].w8 != w * s_pic[i].tpw || s_pic[i].h != h) continue;
+        if (s_pic[i].part || s_pic[i].w8 != w * s_pic[i].tpw || s_pic[i].h != h) continue;
         if (!have) { hh = rect_hash(&g_vram[y * VRAM_W + x], VRAM_W, w, h); have = 1; }
         if (hh == s_pic[i].hash) { reg_add(x, y, w, h, i); return; }
     }
@@ -211,20 +262,21 @@ void px_on_reset(void) {
     if (!s_n) return;
     /* each picture's probe: 8 words at (w/4, h/2) of its rect; VRAM scanned for them */
     static u64 key[NP][2];
-    for (int i = 0; i < s_n; i++) { key[i][0] = s_pic[i].probe; key[i][1] = (u64)i; }
-    qsort(key, (size_t)s_n, sizeof key[0], probe_cmp);
+    int nk = 0;
+    for (int i = 0; i < s_n; i++) if (!s_pic[i].part) { key[nk][0] = s_pic[i].probe; key[nk][1] = (u64)i; nk++; }
+    qsort(key, (size_t)nk, sizeof key[0], probe_cmp);
     for (int y = 0; y < VRAM_H; y++)
         for (int x = 0; x + 8 <= VRAM_W; x++) {
             const u16 *p = &g_vram[y * VRAM_W + x];
             if (!(p[0] | p[1] | p[2] | p[3] | p[4] | p[5] | p[6] | p[7])) continue;
             u64 k = fnv(0xcbf29ce484222325ULL, p, 16);
-            int lo = 0, hi = s_n - 1;
+            int lo = 0, hi = nk - 1;
             while (lo <= hi) {
                 int m = (lo + hi) / 2;
                 if (key[m][0] < k) lo = m + 1; else if (key[m][0] > k) hi = m - 1;
                 else {
                     while (m > 0 && key[m - 1][0] == k) m--;
-                    for (; m < s_n && key[m][0] == k; m++) {
+                    for (; m < nk && key[m][0] == k; m++) {
                         const Pic *P = &s_pic[key[m][1]];
                         int ww = P->w8 / P->tpw, x0 = x - ww / 4, y0 = y - P->h / 2;
                         if (x0 < 0 || y0 < 0 || x0 + ww > VRAM_W || y0 + P->h > VRAM_H) continue;
@@ -333,7 +385,8 @@ static int worker(void *arg) {
         SDL_LockMutex(s_mx);
         if (job->state == 5 && job->id == id) {
             job->px = out; job->w = dw; job->h = dh; job->reach = reach; job->state = out ? 2 : 4;
-            if (s_trace) rt_log("[pictures] %s-%03d %s (%dx%d -> %dx%d, %u ms)", SRC[s_pic[id].src][1], s_pic[id].num,
+            if (s_trace) rt_log("[pictures] %s-%03d%s%s %s (%dx%d -> %dx%d, %u ms)", SRC[s_pic[id].src][1], s_pic[id].num,
+                                s_pic[id].part ? "-" : "", s_pic[id].part ? PARTS[s_pic[id].part - 1].name : "",
                                 out ? "read" : "has no HD file", w, h, dw, dh, SDL_GetTicks() - t0);
         } else free(out);
     }
@@ -350,7 +403,7 @@ void px_configure(int on) {
     SDL_LockMutex(s_mx);                 /* files found missing are looked for again (copied in since) */
     for (int i = 0; i < NTEX; i++) if (s_tex[i].state == 4) s_tex[i].state = 0;
     SDL_UnlockMutex(s_mx);
-    for (int i = 0; i < s_nreg; i++) queue_load(s_reg[i].id);
+    for (int i = 0; i < s_nreg; i++) queue_pic(s_reg[i].id);
 }
 
 void px_set_scale(int scale) { s_scale = scale < 1 ? 1 : scale; }
@@ -367,16 +420,18 @@ void px_gl_reset(void) {
 }
 
 /* ---------------------------------------------------------------- lookup (GL thread) */
-/* the palette the drawing uses against the picture's own: 0 = not this picture, else 1 and the
+/* the palette the drawing uses against the picture's own: 0 = not this picture, else how close
+ * (PAL_SAME the very palette, less for a fade: fewer entries off scores more) and the
  * colour scale (a CLUT faded by the game) in *scale (r | g << 10 | b << 20, 256 = 1.0), or with
  * bit 30 set the levels subtracted (r | g << 10 | b << 20, 5-bit levels) */
+#define PAL_SAME 1000
 static int pal_match(const Pic *P, u32 clut, u32 *scale) {
     int n = P->ncol;
     if ((clut & 0x3F) * 16 + n > VRAM_W) return 0;
     const u16 *c = &g_vram[((clut >> 6) & 0x1FF) * VRAM_W + (clut & 0x3F) * 16];
     int same = 1;
     for (int i = 0; i < n && same; i++) same = (c[i] & 0x7FFF) == (P->pal[i] & 0x7FFF);
-    if (same) { *scale = 256u | (256u << 10) | (256u << 20); return 1; }
+    if (same) { *scale = 256u | (256u << 10) | (256u << 20); return PAL_SAME; }
     /* faded: each channel a common ratio of the picture's (checked on the brighter entries) */
     double num[3] = { 0 }, den[3] = { 0 };
     for (int i = 1; i < n; i++)
@@ -389,7 +444,7 @@ static int pal_match(const Pic *P, u32 clut, u32 *scale) {
             int want = (int)(((P->pal[i] >> (5 * k)) & 31) * s3[k] / 256.0 + 0.5), got = (c[i] >> (5 * k)) & 31;
             if (abs(want - got) > 2) bad++;
         }
-    if (bad < 8) { *scale = s3[0] | (s3[1] << 10) | (s3[2] << 20); return 1; }
+    if (bad < 8) { *scale = s3[0] | (s3[1] << 10) | (s3[2] << 20); return PAL_SAME - 1 - bad; }
     /* darkened by subtraction (the rune wall: each entry k levels down, 0 at the bottom): per channel
      * the k most entries agree on; scale's bit 30 set, k in place of the ratio */
     u32 k3[3];
@@ -412,7 +467,7 @@ static int pal_match(const Pic *P, u32 clut, u32 *scale) {
         }
     if (bad >= 8) return 0;
     *scale = k3[0] | (k3[1] << 10) | (k3[2] << 20) | (1u << 30);
-    return 1;
+    return PAL_SAME - 1 - bad;
 }
 
 int px_lookup(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {
@@ -431,7 +486,18 @@ int px_reach(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 ou
         const Reg *r = &s_reg[i];
         if (s_pic[r->id].tpw != tpw || X0 < r->x * tpw || X1 >= (r->x + r->w) * tpw || Y0 < r->y || Y1 >= r->y + r->h) continue;
         int id = r->id; u32 sc = 0;
-        if (!pal_match(&s_pic[id], clut, &sc)) {
+        if (s_pic[id].parts) {            /* a sheet: the part the texels lie in, drawn with its palette */
+            /* (parts told apart by palette alone, the flag's kingdom colours: the closest one) */
+            int lu0 = X0 - r->x * tpw, lu1 = X1 - r->x * tpw, lv0 = Y0 - r->y, lv1 = Y1 - r->y, best = -1, fit = 0;
+            for (int k = 0; k < s_n; k++) {
+                const Pic *P = &s_pic[k]; u32 ks;
+                if (!P->part || P->parent != id || lu0 < P->ox || lu1 >= P->ox + P->w8 || lv0 < P->oy || lv1 >= P->oy + P->h) continue;
+                int f = pal_match(P, clut, &ks);
+                if (f > fit) { fit = f; best = k; sc = ks; }
+            }
+            if (best < 0) return 0;
+            id = best;
+        } else if (!pal_match(&s_pic[id], clut, &sc)) {
             int tw = s_pic[id].twin;
             if (tw < 0 || !pal_match(&s_pic[tw], clut, &sc)) {
                 if (s_trace) {   /* (once per CLUT) */
@@ -472,7 +538,7 @@ int px_reach(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 ou
         GLuint tex = t->tex;
         SDL_UnlockMutex(s_mx);
         if (!ok) return 0;
-        int ou = (r->x - bx) * tpw, ov = r->y - by;                 /* picture origin, page texels */
+        int ou = (r->x - bx) * tpw + s_pic[id].ox, ov = r->y - by + s_pic[id].oy;   /* picture (part) origin, page texels */
         out[0] = tex;
         out[1] = ((u32)((ou - R) & 0xFFFF)) | ((u32)(ov & 0xFFFF) << 16);   /* (the sides: in the texture) */
         out[2] = (u32)(s_pic[id].w8 + 2 * R) | ((u32)s_pic[id].h << 16);

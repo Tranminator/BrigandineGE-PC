@@ -19,6 +19,13 @@ void ws_bg_screen(void); /* widescreen.c: a full-screen background was drawn */
 void ws_other_draw(void);  /* widescreen.c: something else drawn into a display buffer */
 int ws_rune_screen(void);  /* widescreen.c: the rune picture is on screen */
 /* drawing goes into a display buffer (not a texture made off screen) */
+/* BRIG_SPRTRACE: 1 logs sprites and polygons of 1024 px area or more; a number above 1 is that area */
+static int spr_trace_area(void) {
+    const char *e = getenv("BRIG_SPRTRACE");
+    if (!e) return 0;
+    int n = atoi(e);
+    return n > 1 ? n : 1024;
+}
 static int ws_buf_area(void) {
     return g_gpu.area_x0 == 0 && g_gpu.area_x1 >= 319 && g_gpu.area_y0 % 240 == 0 && g_gpu.area_y1 < 480;
 }
@@ -418,14 +425,14 @@ void gpu_gp0_packet(const u32 *w, int n) {
             }
         }
         {   /* BRIG_SPRTRACE: big textured polygons too (box, uv box, CLUT, texture page) */
-            static int st = -1; if (st < 0) st = getenv("BRIG_SPRTRACE") != NULL;
+            static int st = -1; if (st < 0) st = spr_trace_area();
             if (st && tex) {
                 int x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y, u0 = v[0].u, u1 = v[0].u, w0 = v[0].v, w1 = v[0].v;
                 for (int i = 1; i < nv; i++) {
                     if (v[i].x < x0) x0 = v[i].x; if (v[i].x > x1) x1 = v[i].x; if (v[i].y < y0) y0 = v[i].y; if (v[i].y > y1) y1 = v[i].y;
                     if (v[i].u < u0) u0 = v[i].u; if (v[i].u > u1) u1 = v[i].u; if (v[i].v < w0) w0 = v[i].v; if (v[i].v > w1) w1 = v[i].v;
                 }
-                if ((x1 - x0) * (y1 - y0) >= 1024)
+                if ((x1 - x0) * (y1 - y0) >= st)
                     rt_log("[poly] vb=%u %d-gon %d,%d..%d,%d uv %d,%d..%d,%d clut %04X tpage %03X%s", g_vblank_count, nv, x0, y0, x1, y1,
                            u0, w0, u1, w1, (unsigned)clut, (unsigned)tp, semi ? " semi" : "");
             }
@@ -525,8 +532,8 @@ void gpu_gp0_packet(const u32 *w, int n) {
         else if (sz == 2) ww = hh = 8;
         else ww = hh = 16;
         {   /* BRIG_SPRTRACE: big sprites (pictures drawn from VRAM): where, from which texture page / CLUT */
-            static int st = -1; if (st < 0) st = getenv("BRIG_SPRTRACE") != NULL;
-            if (st && tex && ww * hh >= 1024)
+            static int st = -1; if (st < 0) st = spr_trace_area();
+            if (st && tex && ww * hh >= st)
                 rt_log("[spr] vb=%u at %d,%d %dx%d uv %d,%d clut %04X tpage %03X%s", g_vblank_count, x, y, ww, hh, u, v,
                        (unsigned)clut, (unsigned)(g_gpu.texpage & 0x1FF), semi ? " semi" : "");
         }

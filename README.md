@@ -284,13 +284,20 @@ repository.
 The game's other painted screens can be drawn from redrawn images too, at 2x and up (`F2` → Graphics →
 **HD other pictures**, on by default, `hd_pictures=` in settings.cfg): the title screen (castle, logo,
 PUSH START, menu, the menu's sword cursor), the rune wall behind NEW GAME, RECOLLECTION and the other rune menus of the title, the
-prologue's burning castle, SELECT RULER (map and rulers), the multiplayer prologue's sepia pictures and
-the ending credits' pictures. The images are not part of this repository.
+prologue's burning castle, SELECT RULER (map and rulers), the multiplayer prologue's sepia pictures,
+the ending credits' pictures and the strategy map's flag with its Attack / Organize plate. The images are
+not part of this repository.
 
 - Put them in `hd/pictures/` inside the data folder, named after the disc file and the picture's place
   among its TIM images (counted from 000): `TITLE-000.jpg` (the title's castle), `TITLE-001.png` …
   `TITLE-006.png` (006: the sword cursor), `WALL-000.jpg`, `RUIN-000.jpg`, `LORDSEL-000.png` … `LORDSEL-010.png`,
   `OPEN_BG-000.jpg` … `OPEN_BG-005.jpg`, `STAFF_X-004.jpg` … `STAFF_X-105.jpg` (JPEG or PNG).
+- The flag and the plates are parts of a sheet of small UI pieces (STAY.BIN image 000): an image for the
+  part only, as the sheet holds it. `STAY-000-flag-1.png` … `STAY-000-flag-6.png`: the flag's 112x40
+  part of the sheet (at 304,0: the scroll, its tip at 64,24 and the two tassels at 80,32 and 96,32), one
+  per border colour, the player kingdom's: 1 red, 2 blue, 3 light blue, 4 teal, 5 gold, 6 purple.
+  `STAY-000-attack.png`, `STAY-000-organize.png`: the 46x12 plates (at 424,88 and 424,104). The year and
+  month written on the flag stay the game's.
 - The image is the picture at a larger size (any size of the same shape), its alpha used as is (a logo or
   a ruler cut out of its background). A wider image has the picture in its middle and what lies past its
   sides: those are drawn in the widescreen sides (as far as the image reaches; past it the edge is

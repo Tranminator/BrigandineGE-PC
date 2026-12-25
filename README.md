@@ -301,6 +301,12 @@ not part of this repository.
   `STAY-000-month.png` (the month's: 160x15 at 256,48, digit n at 16n, 14 wide), `STAY-000-dash.png`
   (8x8 at 488,112) and `STAY-001-runes.png` (the rune before the month: STAY.BIN image 001's row of 24
   runes, 192x14 at 0,40, 8 wide each).
+- The command menus (a castle's, Start on the strategy map and in battle, a unit's) are parts of the
+  same sheet: `STAY-000-cmd-<word>.png`, the 72x16 carved plates (`cmd-magic`, `cmd-move` … `cmd-advance`,
+  27, at 0,48 / 72,48 / 144,48 down in 16-row steps), `STAY-000-icon-01.png` … `icon-24.png` (24x24, 6 a
+  row from 0,160) and `icon-25.png` (MAP's, at 128,0), and the pad buttons beside "Decide", "Cancel"…:
+  `STAY-000-btn-square.png`, `btn-cross`, `btn-circle`, `btn-triangle` (9x9 at 456,135 / 472,135 /
+  488,135 / 440,167).
 - The image is the picture at a larger size (any size of the same shape), its alpha used as is (a logo or
   a ruler cut out of its background). A wider image has the picture in its middle and what lies past its
   sides: those are drawn in the widescreen sides (as far as the image reaches; past it the edge is

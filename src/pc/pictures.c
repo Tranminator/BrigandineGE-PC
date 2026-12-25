@@ -39,21 +39,43 @@ static const char *const SRC[][2] = {     /* disc file, name of its HD files */
 };
 #define NSRC (int)(sizeof SRC / sizeof SRC[0])
 
-/* parts of a sheet with HD files (texels of the sheet); the palette is a CLUT row of a TIM of the
- * same file (pnum, prow: 16 entries) */
-static const struct { const char *file; int num, x, y, w, h, pnum, prow; const char *name; } PARTS[] = {
+/* parts of a sheet with HD files (texels of the sheet); the palette: 16 entries of a TIM's CLUT in
+ * the same file (pnum), row prow, from entry 16 * pcol (TIM 0's CLUT is 48 wide: 3 palettes a row) */
+static const struct { const char *file; int num, x, y, w, h, pnum, prow, pcol; const char *name; } PARTS[] = {
     /* the strategy map's flag (scroll, its tip and two tassels: 4 pieces), the border in the player
      * kingdom's colour: STAY.BIN TIM 1 rows 6..11 */
-    { "STAY", 0, 304, 0, 112, 40, 1, 6, "flag-1" },  { "STAY", 0, 304, 0, 112, 40, 1, 7, "flag-2" },
-    { "STAY", 0, 304, 0, 112, 40, 1, 8, "flag-3" },  { "STAY", 0, 304, 0, 112, 40, 1, 9, "flag-4" },
-    { "STAY", 0, 304, 0, 112, 40, 1, 10, "flag-5" }, { "STAY", 0, 304, 0, 112, 40, 1, 11, "flag-6" },
+    { "STAY", 0, 304, 0, 112, 40, 1, 6, 0, "flag-1" },  { "STAY", 0, 304, 0, 112, 40, 1, 7, 0, "flag-2" },
+    { "STAY", 0, 304, 0, 112, 40, 1, 8, 0, "flag-3" },  { "STAY", 0, 304, 0, 112, 40, 1, 9, 0, "flag-4" },
+    { "STAY", 0, 304, 0, 112, 40, 1, 10, 0, "flag-5" }, { "STAY", 0, 304, 0, 112, 40, 1, 11, 0, "flag-6" },
     /* the carved plates under it */
-    { "STAY", 0, 424, 88, 46, 12, 0, 14, "attack" }, { "STAY", 0, 424, 104, 46, 12, 0, 14, "organize" },
+    { "STAY", 0, 424, 88, 46, 12, 0, 14, 0, "attack" }, { "STAY", 0, 424, 104, 46, 12, 0, 14, 0, "organize" },
     /* what is written on it: the year's small digits (4x7 in 8-texel cells), the month's big ones
      * (14x15 in 16-texel cells), the dashes around the year, and the rune before the month (the
      * row of 24 runes of TIM 1, 8x14 each) */
-    { "STAY", 0, 256, 64, 80, 7, 0, 7, "digits" },   { "STAY", 0, 256, 48, 160, 15, 0, 7, "month" },
-    { "STAY", 0, 488, 112, 8, 8, 0, 7, "dash" },     { "STAY", 1, 0, 40, 192, 14, 1, 5, "runes" },
+    { "STAY", 0, 256, 64, 80, 7, 0, 7, 0, "digits" },   { "STAY", 0, 256, 48, 160, 15, 0, 7, 0, "month" },
+    { "STAY", 0, 488, 112, 8, 8, 0, 7, 0, "dash" },     { "STAY", 1, 0, 40, 192, 14, 1, 5, 0, "runes" },
+    /* the command menus (a castle's, Start on the strategy map and in battle, a unit's): carved stone
+     * plates 72x16 (row 0, second palette) and their icons 24x24 (row 2, second palette) */
+#define PLATE(x, y, n) { "STAY", 0, x, y, 72, 16, 0, 0, 1, "cmd-" n }
+    PLATE(0, 48, "magic"),  PLATE(0, 64, "move"),     PLATE(0, 80, "attack"),  PLATE(0, 96, "organize"),
+    PLATE(0, 112, "quest"), PLATE(0, 128, "summon"),  PLATE(0, 144, "special"),
+    PLATE(72, 48, "item"),  PLATE(72, 64, "retreat"), PLATE(72, 80, "wait"),   PLATE(72, 96, "location"),
+    PLATE(72, 112, "save"), PLATE(72, 128, "option"), PLATE(72, 144, "execute"),
+    PLATE(144, 48, "class"),  PLATE(144, 64, "order"),   PLATE(144, 80, "equip"),  PLATE(144, 96, "status"),
+    PLATE(144, 112, "delete"), PLATE(144, 128, "end"),   PLATE(144, 144, "map"),   PLATE(144, 160, "domain"),
+    PLATE(144, 176, "name"),  PLATE(144, 192, "load"),   PLATE(144, 208, "units"), PLATE(144, 224, "auto"),
+    PLATE(144, 240, "advance"),
+#undef PLATE
+#define ICON(x, y, n) { "STAY", 0, x, y, 24, 24, 0, 2, 1, "icon-" n }
+    ICON(0, 160, "01"),  ICON(24, 160, "02"),  ICON(48, 160, "03"),  ICON(72, 160, "04"),  ICON(96, 160, "05"),  ICON(120, 160, "06"),
+    ICON(0, 184, "07"),  ICON(24, 184, "08"),  ICON(48, 184, "09"),  ICON(72, 184, "10"),  ICON(96, 184, "11"),  ICON(120, 184, "12"),
+    ICON(0, 208, "13"),  ICON(24, 208, "14"),  ICON(48, 208, "15"),  ICON(72, 208, "16"),  ICON(96, 208, "17"),  ICON(120, 208, "18"),
+    ICON(0, 232, "19"),  ICON(24, 232, "20"),  ICON(48, 232, "21"),  ICON(72, 232, "22"),  ICON(96, 232, "23"),  ICON(120, 232, "24"),
+    ICON(128, 0, "25"),   /* MAP's */
+#undef ICON
+    /* the pad buttons beside "Decide", "Cancel", "Status"...: 9x9, row 15, second palette */
+    { "STAY", 0, 456, 135, 9, 9, 0, 15, 1, "btn-square" }, { "STAY", 0, 472, 135, 9, 9, 0, 15, 1, "btn-cross" },
+    { "STAY", 0, 488, 135, 9, 9, 0, 15, 1, "btn-circle" }, { "STAY", 0, 440, 167, 9, 9, 0, 15, 1, "btn-triangle" },
 };
 #define NPARTS (int)(sizeof PARTS / sizeof PARTS[0])
 
@@ -95,7 +117,11 @@ typedef struct {
     GLuint tex;
     u32 used;                        /* last lookup (LRU) */
 } Tex;
-#define NTEX 16
+/* slots: one screen may show many small pictures at once (the strategy map: its flag, the flag's
+ * lettering, a command menu's plates, icons and buttons, 20+), and they must all stay; the big ones
+ * (a whole screen at render scale 8: ~20 MB each) are bounded by bytes instead */
+#define NTEX 64
+#define TEX_BUDGET (256u << 20)
 static Tex s_tex[NTEX];
 static u32 s_clock;
 static SDL_mutex *s_mx;
@@ -191,15 +217,15 @@ static void read_file(int src) {
     }
     for (int k = 0; k < NPARTS && s_n < NP; k++) {
         if (strcmp(PARTS[k].file, SRC[src][1])) continue;
-        int sh = PARTS[k].num < NT ? pic_of[PARTS[k].num] : -1, pn = PARTS[k].pnum, pr = PARTS[k].prow;
-        if (sh < 0 || pn >= NT || cw[pn] < 16 || pr >= ch[pn]) continue;
+        int sh = PARTS[k].num < NT ? pic_of[PARTS[k].num] : -1, pn = PARTS[k].pnum, pr = PARTS[k].prow, pc = PARTS[k].pcol;
+        if (sh < 0 || pn >= NT || cw[pn] < 16 * (pc + 1) || pr >= ch[pn]) continue;
         Pic *S = &s_pic[sh], *P = &s_pic[s_n];
         if (PARTS[k].x + PARTS[k].w > S->w8 || PARTS[k].y + PARTS[k].h > S->h) continue;
         memset(P, 0, sizeof *P);
         P->src = src; P->num = PARTS[k].num; P->tpw = S->tpw;
         P->w8 = PARTS[k].w; P->h = PARTS[k].h;
         P->ncol = 16;
-        memcpy(P->pal, d + coff[pn] + (size_t)pr * cw[pn] * 2, 32);
+        memcpy(P->pal, d + coff[pn] + ((size_t)pr * cw[pn] + 16 * pc) * 2, 32);
         P->twin = -1;
         P->part = k + 1; P->parent = sh; P->ox = PARTS[k].x; P->oy = PARTS[k].y;
         int wx, wy, pw, ph; part_words(P, &wx, &wy, &pw, &ph);
@@ -338,12 +364,16 @@ static void queue_load(int id) {
     if (!s_mx) return;
     SDL_LockMutex(s_mx);
     if (!tex_find(id)) {
-        Tex *best = NULL;
+        Tex *best = NULL, *lru = NULL, *free_ = NULL;
+        size_t bytes = 0;
         for (int i = 0; i < NTEX; i++) {
             Tex *t = &s_tex[i];
-            if (!t->state) { best = t; break; }
-            if (t->state != 1 && t->state != 5 && (!best || t->used < best->used)) best = t;
+            if (!t->state) { if (!free_) free_ = t; continue; }
+            if (t->state == 2 || t->state == 3) bytes += (size_t)t->w * t->h * 4;
+            if (t->state != 1 && t->state != 5 && (!lru || t->used < lru->used)) lru = t;
         }
+        /* a free slot while under the byte budget, else the least recently used */
+        best = free_ && (bytes < TEX_BUDGET || !lru) ? free_ : lru;
         if (best) {
             /* (its GL texture name is kept and refilled by the new image: GL calls only on the GL thread) */
             free(best->px);

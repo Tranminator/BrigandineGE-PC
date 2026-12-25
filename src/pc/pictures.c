@@ -14,7 +14,9 @@
  * A sheet of many small pieces (STAY.BIN's UI atlas) has no HD file of its own: only listed parts of
  * it have (PARTS: a rect of the sheet and the palette it is drawn with), <FILE>-<NNN>-<name>. A
  * drawing whose texels lie in a part's rect, with that part's palette (or a fade of it), is drawn
- * from the part's file; any other drawing from the sheet keeps the game's pixels. */
+ * from the part's file; any other drawing from the sheet keeps the game's pixels. The game writing
+ * into the sheet elsewhere (STAY.BIN's TIM 1 gets an 8x8 cell at its right edge) leaves it known:
+ * only its parts' words are checked then (a part's hash: its words as in the file). */
 #include "pictures.h"
 #include "gpu.h"
 #include "hle.h"
@@ -47,6 +49,11 @@ static const struct { const char *file; int num, x, y, w, h, pnum, prow; const c
     { "STAY", 0, 304, 0, 112, 40, 1, 10, "flag-5" }, { "STAY", 0, 304, 0, 112, 40, 1, 11, "flag-6" },
     /* the carved plates under it */
     { "STAY", 0, 424, 88, 46, 12, 0, 14, "attack" }, { "STAY", 0, 424, 104, 46, 12, 0, 14, "organize" },
+    /* what is written on it: the year's small digits (4x7 in 8-texel cells), the month's big ones
+     * (14x15 in 16-texel cells), the dashes around the year, and the rune before the month (the
+     * row of 24 runes of TIM 1, 8x14 each) */
+    { "STAY", 0, 256, 64, 80, 7, 0, 7, "digits" },   { "STAY", 0, 256, 48, 160, 15, 0, 7, "month" },
+    { "STAY", 0, 488, 112, 8, 8, 0, 7, "dash" },     { "STAY", 1, 0, 40, 192, 14, 1, 5, "runes" },
 };
 #define NPARTS (int)(sizeof PARTS / sizeof PARTS[0])
 
@@ -63,6 +70,11 @@ typedef struct {
     int part;                        /* a part: 1 + its PARTS index; then num is the sheet's, the rect */
     int parent, ox, oy;              /* the sheet's picture and the part's place in it (texels) */
 } Pic;
+/* the VRAM words a part covers, from its sheet's origin */
+static void part_words(const Pic *P, int *wx, int *wy, int *ww, int *wh) {
+    *wx = P->ox / P->tpw; *wy = P->oy;
+    *ww = (P->ox + P->w8 + P->tpw - 1) / P->tpw - *wx; *wh = P->h;
+}
 static Pic s_pic[NP];
 static int s_n;
 
@@ -141,7 +153,7 @@ static void read_file(int src) {
     for (u32 s = 0; s < (size + 2047) / 2048; s++) disc_read_sector(lba + s, d + s * 2048);
     u32 o = 0; int num = 0;
     enum { NT = 64 };
-    u32 coff[NT] = { 0 }; int cw[NT] = { 0 }, ch[NT] = { 0 }, pic_of[NT];   /* each TIM's CLUT, its picture */
+    u32 coff[NT] = { 0 }, poff[NT] = { 0 }; int cw[NT] = { 0 }, ch[NT] = { 0 }, pic_of[NT];   /* each TIM's CLUT, pixels, picture */
     for (int k = 0; k < NT; k++) pic_of[k] = -1;
     while (o + 20 <= size && s_n < NP) {
         u32 m, fl; memcpy(&m, d + o, 4); memcpy(&fl, d + o + 4, 4);
@@ -171,7 +183,7 @@ static void read_file(int src) {
             P->hash = rect_hash(px, ww, ww, hh);
             P->probe = fnv(0xcbf29ce484222325ULL, px + (size_t)(hh / 2) * ww + ww / 4, 16);
             P->twin = -1;
-            if (num < NT) pic_of[num] = s_n;
+            if (num < NT) { pic_of[num] = s_n; poff[num] = p + 12; }
             s_n++;
         }
         num++;
@@ -190,6 +202,9 @@ static void read_file(int src) {
         memcpy(P->pal, d + coff[pn] + (size_t)pr * cw[pn] * 2, 32);
         P->twin = -1;
         P->part = k + 1; P->parent = sh; P->ox = PARTS[k].x; P->oy = PARTS[k].y;
+        int wx, wy, pw, ph; part_words(P, &wx, &wy, &pw, &ph);
+        int sww = S->w8 / S->tpw;
+        P->hash = rect_hash((const u16 *)(d + poff[PARTS[k].num]) + (size_t)wy * sww + wx, sww, pw, ph);
         S->parts++;
         s_n++;
     }
@@ -218,6 +233,16 @@ static void reg_drop(int x, int y, int w, int h) {
     for (int i = 0; i < s_nreg; i++) {
         Reg *r = &s_reg[i];
         if (x < r->x + r->w && r->x < x + w && y < r->y + r->h && r->y < y + h) {
+            if (s_pic[r->id].parts) {         /* a sheet: written over outside its parts, still known */
+                int hit = 0;
+                for (int k = 0; k < s_n && !hit; k++) {
+                    const Pic *P = &s_pic[k]; int wx, wy, pw, ph;
+                    if (!P->part || P->parent != r->id) continue;
+                    part_words(P, &wx, &wy, &pw, &ph);
+                    hit = x < r->x + wx + pw && r->x + wx < x + w && y < r->y + wy + ph && r->y + wy < y + h;
+                }
+                if (!hit) continue;
+            }
             if (s_trace) rt_log("[pictures] %s-%03d at %d,%d overwritten", SRC[s_pic[r->id].src][1], s_pic[r->id].num, r->x, r->y);
             s_reg[i--] = s_reg[--s_nreg];
         }
@@ -253,6 +278,17 @@ void px_on_copy(int sx, int sy, int dx, int dy, int w, int h) {
     px_on_upload(dx, dy, w, h);      /* a picture copied whole to another place */
 }
 
+/* a sheet at x, y (words): each of its parts' words as in the file */
+static int sheet_here(u64 id, int x, int y) {
+    if (!s_pic[id].parts) return 0;
+    for (int k = 0; k < s_n; k++) {
+        const Pic *P = &s_pic[k]; int wx, wy, pw, ph;
+        if (!P->part || P->parent != (int)id) continue;
+        part_words(P, &wx, &wy, &pw, &ph);
+        if (rect_hash(&g_vram[(y + wy) * VRAM_W + x + wx], VRAM_W, pw, ph) != P->hash) return 0;
+    }
+    return 1;
+}
 static int probe_cmp(const void *a, const void *b) {
     u64 x = ((const u64 *)a)[0], y = ((const u64 *)b)[0];
     return x < y ? -1 : x > y;
@@ -280,7 +316,7 @@ void px_on_reset(void) {
                         const Pic *P = &s_pic[key[m][1]];
                         int ww = P->w8 / P->tpw, x0 = x - ww / 4, y0 = y - P->h / 2;
                         if (x0 < 0 || y0 < 0 || x0 + ww > VRAM_W || y0 + P->h > VRAM_H) continue;
-                        if (rect_hash(&g_vram[y0 * VRAM_W + x0], VRAM_W, ww, P->h) == P->hash) {
+                        if (sheet_here(key[m][1], x0, y0) || rect_hash(&g_vram[y0 * VRAM_W + x0], VRAM_W, ww, P->h) == P->hash) {
                             int dup = 0;
                             for (int r = 0; r < s_nreg; r++) dup |= s_reg[r].x == x0 && s_reg[r].y == y0;
                             if (!dup) reg_add(x0, y0, ww, P->h, (int)key[m][1]);
@@ -474,12 +510,15 @@ int px_lookup(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 o
     int r, w;
     return px_reach(tpage, clut, umin, vmin, umax, vmax, out, &r, &w);
 }
+/* words the HD text redraws in a picture (the title's "(c)E3 Staff"): theirs */
+static int ht_known(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax) {
+    u32 tmp[4];
+    return ht_lookup(tpage, clut, umin, vmin, umax, vmax, tmp);
+}
 int px_reach(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4], int *reach, int *w8) {
     int depth = (int)((tpage >> 7) & 3);
     if (!s_on || !s_nreg || depth > 1) return 0;
     int tpw = depth ? 2 : 4;                             /* texels per VRAM word on this page */
-    /* words the HD text redraws in a picture (the title's "(c)E3 Staff"): theirs */
-    { u32 tmp[4]; if (ht_lookup(tpage, clut, umin, vmin, umax, vmax, tmp)) return 0; }
     int bx = (int)(tpage & 15) * 64, by = (int)((tpage >> 4) & 1) * 256;
     int X0 = bx * tpw + umin, X1 = bx * tpw + umax, Y0 = by + vmin, Y1 = by + vmax;   /* page-depth texels, absolute */
     for (int i = 0; i < s_nreg; i++) {
@@ -496,7 +535,9 @@ int px_reach(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 ou
                 if (f > fit) { fit = f; best = k; sc = ks; }
             }
             if (best < 0) return 0;
-            id = best;
+            id = best;              /* (a part's image wins over the HD text: STAY.BIN's TIM 1 is also a font sheet) */
+        } else if (ht_known(tpage, clut, umin, vmin, umax, vmax)) {
+            return 0;
         } else if (!pal_match(&s_pic[id], clut, &sc)) {
             int tw = s_pic[id].twin;
             if (tw < 0 || !pal_match(&s_pic[tw], clut, &sc)) {

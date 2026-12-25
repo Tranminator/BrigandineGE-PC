@@ -296,8 +296,11 @@ not part of this repository.
   part only, as the sheet holds it. `STAY-000-flag-1.png` … `STAY-000-flag-6.png`: the flag's 112x40
   part of the sheet (at 304,0: the scroll, its tip at 64,24 and the two tassels at 80,32 and 96,32), one
   per border colour, the player kingdom's: 1 red, 2 blue, 3 light blue, 4 teal, 5 gold, 6 purple.
-  `STAY-000-attack.png`, `STAY-000-organize.png`: the 46x12 plates (at 424,88 and 424,104). The year and
-  month written on the flag stay the game's.
+  `STAY-000-attack.png`, `STAY-000-organize.png`: the 46x12 plates (at 424,88 and 424,104). What is
+  written on the flag: `STAY-000-digits.png` (the year's digits: 80x7 at 256,64, digit n at 8n, 4 wide),
+  `STAY-000-month.png` (the month's: 160x15 at 256,48, digit n at 16n, 14 wide), `STAY-000-dash.png`
+  (8x8 at 488,112) and `STAY-001-runes.png` (the rune before the month: STAY.BIN image 001's row of 24
+  runes, 192x14 at 0,40, 8 wide each).
 - The image is the picture at a larger size (any size of the same shape), its alpha used as is (a logo or
   a ruler cut out of its background). A wider image has the picture in its middle and what lies past its
   sides: those are drawn in the widescreen sides (as far as the image reaches; past it the edge is

@@ -287,6 +287,7 @@ static void reg_add(int x, int y, int w, int h, int id) {
     if (s_on) queue_pic(id);
 }
 
+static void scan_rect(int X0, int Y0, int X1, int Y1);
 void px_on_upload(int x, int y, int w, int h) {
     reg_drop(x, y, w, h);
     if (!s_n || x + w > VRAM_W || y + h > VRAM_H) return;
@@ -296,6 +297,11 @@ void px_on_upload(int x, int y, int w, int h) {
         if (!have) { hh = rect_hash(&g_vram[y * VRAM_W + x], VRAM_W, w, h); have = 1; }
         if (hh == s_pic[i].hash) { reg_add(x, y, w, h, i); return; }
     }
+    /* a bigger upload holding a picture with other pixels (the strategy map's SR_MAP.BIN: SELECT RULER's
+     * map loaded with what lies beside it in one 192x256-word rect, at the first strategy turn of a new
+     * game; known before only by the scan after a state load): look inside it. Not the display
+     * buffers' frames (movies) */
+    if (w * h >= 64 && !(x + w <= 320 && y + h <= 512)) scan_rect(x, y, x + w, y + h);
 }
 void px_on_write(int x, int y, int w, int h) { reg_drop(x, y, w, h); }
 void px_on_copy(int sx, int sy, int dx, int dy, int w, int h) {
@@ -319,39 +325,46 @@ static int probe_cmp(const void *a, const void *b) {
     u64 x = ((const u64 *)a)[0], y = ((const u64 *)b)[0];
     return x < y ? -1 : x > y;
 }
-void px_on_reset(void) {
-    s_nreg = 0;
-    if (!s_n) return;
-    /* each picture's probe: 8 words at (w/4, h/2) of its rect; VRAM scanned for them */
-    static u64 key[NP][2];
-    int nk = 0;
-    for (int i = 0; i < s_n; i++) if (!s_pic[i].part) { key[nk][0] = s_pic[i].probe; key[nk][1] = (u64)i; nk++; }
-    qsort(key, (size_t)nk, sizeof key[0], probe_cmp);
-    for (int y = 0; y < VRAM_H; y++)
-        for (int x = 0; x + 8 <= VRAM_W; x++) {
+/* each picture's probe: 8 words at (w/4, h/2) of its rect, sorted (made once: the pictures are known at start) */
+static u64 s_key[NP][2];
+static int s_nk = -1;
+/* the pictures lying whole in VRAM words x0..x1, y0..y1 (end exclusive), found by their probes */
+static void scan_rect(int X0, int Y0, int X1, int Y1) {
+    if (s_nk < 0) {
+        s_nk = 0;
+        for (int i = 0; i < s_n; i++) if (!s_pic[i].part) { s_key[s_nk][0] = s_pic[i].probe; s_key[s_nk][1] = (u64)i; s_nk++; }
+        qsort(s_key, (size_t)s_nk, sizeof s_key[0], probe_cmp);
+    }
+    for (int y = Y0; y < Y1; y++)
+        for (int x = X0; x + 8 <= X1; x++) {
             const u16 *p = &g_vram[y * VRAM_W + x];
             if (!(p[0] | p[1] | p[2] | p[3] | p[4] | p[5] | p[6] | p[7])) continue;
             u64 k = fnv(0xcbf29ce484222325ULL, p, 16);
-            int lo = 0, hi = nk - 1;
+            int lo = 0, hi = s_nk - 1;
             while (lo <= hi) {
                 int m = (lo + hi) / 2;
-                if (key[m][0] < k) lo = m + 1; else if (key[m][0] > k) hi = m - 1;
+                if (s_key[m][0] < k) lo = m + 1; else if (s_key[m][0] > k) hi = m - 1;
                 else {
-                    while (m > 0 && key[m - 1][0] == k) m--;
-                    for (; m < nk && key[m][0] == k; m++) {
-                        const Pic *P = &s_pic[key[m][1]];
+                    while (m > 0 && s_key[m - 1][0] == k) m--;
+                    for (; m < s_nk && s_key[m][0] == k; m++) {
+                        const Pic *P = &s_pic[s_key[m][1]];
                         int ww = P->w8 / P->tpw, x0 = x - ww / 4, y0 = y - P->h / 2;
-                        if (x0 < 0 || y0 < 0 || x0 + ww > VRAM_W || y0 + P->h > VRAM_H) continue;
-                        if (sheet_here(key[m][1], x0, y0) || rect_hash(&g_vram[y0 * VRAM_W + x0], VRAM_W, ww, P->h) == P->hash) {
+                        if (x0 < X0 || y0 < Y0 || x0 + ww > X1 || y0 + P->h > Y1) continue;
+                        if (sheet_here(s_key[m][1], x0, y0) || rect_hash(&g_vram[y0 * VRAM_W + x0], VRAM_W, ww, P->h) == P->hash) {
                             int dup = 0;
-                            for (int r = 0; r < s_nreg; r++) dup |= s_reg[r].x == x0 && s_reg[r].y == y0;
-                            if (!dup) reg_add(x0, y0, ww, P->h, (int)key[m][1]);
+                            for (int r = 0; r < s_nreg; r++) dup |= s_reg[r].x == x0 && s_reg[r].y == y0 && s_reg[r].id == (int)s_key[m][1];
+                            if (!dup) reg_add(x0, y0, ww, P->h, (int)s_key[m][1]);
                         }
                     }
                     break;
                 }
             }
         }
+}
+void px_on_reset(void) {
+    s_nreg = 0;
+    if (!s_n) return;
+    scan_rect(0, 0, VRAM_W, VRAM_H);
 }
 
 /* ---------------------------------------------------------------- loading (worker) */

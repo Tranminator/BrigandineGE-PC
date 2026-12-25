@@ -543,7 +543,13 @@ void gpu_gp0_packet(const u32 *w, int n) {
             int cut_r = g_hw_on && g_ws_clip_ui;
             if ((cut_r || ws_cut_left()) && hx < 0) { hu = g_gpu.flip_x ? hu + hx : hu - hx; hw += hx; hx = 0; }
             if (cut_r && hx + hw > 320) hw = 320 - hx;
+            /* a row of the prologue's burning castle (a 320x240 picture drawn as thin rows, each moved a
+             * few pixels: a heat shimmer): how far it is moved */
+            if (tex && clut == 0x3FD4 && hh <= 16 && u == 0 && y % 240 == v &&
+                ((ww == 256 && x >= -8 && x <= 8) || (ww >= 64 && ww <= 80 && x >= 240 && x <= 264)))
+                g_hw_wave_off = ww == 256 ? x : x - 256;
             if (hw > 0) hw_rect(hx, y, hw, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, tex, raw, semi, hu, v, clut);
+            g_hw_wave_off = HW_NO_WAVE;
         }
         /* wide battle map: the panel's stone background (128x48 tiles from x 0, in either display buffer)
          * goes on to the left; also while the panel slides up from the bottom (its top rule, a screen-wide

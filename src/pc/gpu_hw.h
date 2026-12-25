@@ -30,6 +30,10 @@ void hw_pre_write(int x, int y, int w, int h);
 void hw_upload(int x, int y, int w, int h);            /* CPU -> VRAM image */
 void hw_vram_changed(int x, int y, int w, int h);      /* texels the port wrote into g_vram itself (items.c) */
 void hw_pic_strip(int x, int w, u32 tpage, u32 clut);  /* a row of a 320x240 VRAM picture was drawn */
+/* set by gpu.c for the next hw_rect: that sprite is a row of the burning castle's heat shimmer, moved
+ * this many pixels (HW_NO_WAVE: it is not). Its HD picture is drawn on a smooth wave (gpu_hw.c) */
+#define HW_NO_WAVE (-9999)
+extern int g_hw_wave_off;
 /* a part of an HD picture (pictures.h px_reach) as a sprite, (tx, ty) its texel at (x, y) */
 void hw_pic_rect(int x, int y, int w, int h, int r, int g, int b, int raw, int semi, const u32 hd[4], int tx, int ty);
 void hw_fill(int x, int y, int w, int h, u16 color);   /* GP0 02 / ClearImage */

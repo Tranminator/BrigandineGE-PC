@@ -555,6 +555,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `BRIG_CS_TRACE=1` | HD castles (cells found in SR_MAP.BIN, images read, each cell's first draw) |
 | `BRIG_EV_TRACE=1` | HD event pictures (the picture each screen buffer gets, uploads that are no picture, images read) |
 | `BRIG_PX_TRACE=1` | HD other pictures (recognised, read, overwritten, drawn with another palette) |
+| `BRIG_HD_WAVE_SIGMA=<lines>` | the burning castle's HD picture: width of the smooth heat-shimmer wave (default 6; 0 = the game's whole-pixel steps) |
 | `BRIG_UPTRACE=1` | Every VRAM upload (place, size, hash) |
 | `BRIG_SPRTRACE=1` | Big textured sprites and polygons (pictures drawn from VRAM: place, UV, CLUT, texture page) |
 | `BRIG_LAYTRACE=<vblank>` | Each HD glyph laid out in that frame (place, advance, line decisions) |

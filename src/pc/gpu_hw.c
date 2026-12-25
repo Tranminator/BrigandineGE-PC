@@ -666,7 +666,9 @@ static int s_nle;
 /* the laid lines of the last two frames drawn (one per display buffer: the game draws to each in turn) */
 static LineEnd s_lold[2][128];
 static int s_nlold[2];
+static void wave_flush(void);
 static void flush(void) {
+    wave_flush();   /* (held rows of the burning castle: see wave_flush) */
     lay_emit();
     if (!s_nverts) { s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; return; }
     int to_wide = wide_ensure() && is_buffer_area(s_ax0, s_ay0, s_ax1, s_ay1);
@@ -1046,11 +1048,13 @@ int hw_set_scale(int scale) {
 
 int hw_scale(void) { return g_hw_on ? s_scale : 1; }
 int hw_max_scale(void) { init_once(); return s_max_scale; }
-void hw_invalidate(void) { s_nle = 0; s_nlold[0] = s_nlold[1] = 0; s_nlay = 0; s_nlblank = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
+static int s_nwave;
+void hw_invalidate(void) { s_nwave = 0; s_nle = 0; s_nlold[0] = s_nlold[1] = 0; s_nlay = 0; s_nlblank = 0; s_npq = 0; s_npblank = 0; s_ll.on = 0; s_need_resync = 1; s_nverts = 0; s_reads.n = 0; s_batch_mode = -1; s_batch_text = 0; }
 
 /* ------------------------------------------------------------------ primitive intake */
 static GLuint s_cur_pic;                            /* HD portrait texture of the primitive being put (kind 2) */
 static void begin_prim(int semi_mode_needed, int text) {
+    wave_flush();   /* held rows first (see wave_flush) */
     /* draw area change ends the batch, and so does a change between HD text, an HD portrait and the rest */
     if (s_nverts && (s_ax0 != g_gpu.area_x0 || s_ay0 != g_gpu.area_y0 || s_ax1 != g_gpu.area_x1 || s_ay1 != g_gpu.area_y1 ||
                      text != s_batch_text || (text == 2 && s_cur_pic != s_batch_pic)))
@@ -1481,7 +1485,80 @@ put:
     before_sw_write(prim_bounds(v, nv));
 }
 
+/* The prologue's burning castle: the game draws its picture as rows 4 pixels high, one every 2 lines,
+ * each moved -8..8 pixels on a sine (a heat shimmer). The moves are whole pixels, so the rows make bands
+ * a pixel apart: on the game's soft picture that does not show, on the sharp HD picture every edge
+ * breaks at each band, as hard horizontal bars. Its HD rows are held until the picture is all drawn,
+ * then each is drawn sheared on the smooth wave through the game's moves (a Gaussian along the lines):
+ * the same shimmer, without the steps. Only rows whose HD picture is drawn; the game's pixels are as
+ * the game draws them. BRIG_HD_WAVE_SIGMA: the Gaussian's width in lines (0: the game's steps). */
+int g_hw_wave_off = HW_NO_WAVE;
+typedef struct { Vert v[6]; int y0, y1, off, semi, ax0, ay0, ax1, ay1; GLuint pic; } WaveRow;
+static WaveRow s_wave[256];
+static int s_wave_busy;
+static float wave_sigma(void) {
+    static float s = -1;
+    if (s < 0) { const char *e = getenv("BRIG_HD_WAVE_SIGMA"); s = e ? (float)atof(e) : 6.0f; if (s < 0) s = 0; }
+    return s;
+}
+static void wave_flush(void) {
+    if (!s_nwave || s_wave_busy) return;
+    s_wave_busy = 1;
+    /* each line's move as the game leaves it (a row drawn later covers the rows it overlaps) */
+    static float L[VRAM_H], S[VRAM_H];
+    static signed char has[VRAM_H];
+    memset(has, 0, sizeof has);
+    for (int i = 0; i < s_nwave; i++) {
+        const WaveRow *e = &s_wave[i];
+        for (int y = e->y0; y < e->y1; y++)
+            if (y >= 0 && y < VRAM_H && y >= e->ay0 && y <= e->ay1) { L[y] = (float)e->off; has[y] = 1; }
+    }
+    float sg = wave_sigma();
+    int R = (int)ceilf(3 * sg);
+    for (int y = 0; y < VRAM_H; y++) {
+        if (!has[y]) continue;
+        float sw = 0, sv = 0;
+        int blk = y / 240;   /* (within its display buffer) */
+        for (int k = y - R; k <= y + R; k++) {
+            if (k < 0 || k >= VRAM_H || !has[k] || k / 240 != blk) continue;
+            float d = (float)(k - y), wt = expf(-d * d / (2 * sg * sg));
+            sw += wt; sv += wt * L[k];
+        }
+        S[y] = sw > 0 ? sv / sw : L[y];
+    }
+    GLuint keep_pic = s_cur_pic;
+    int kx0 = g_gpu.area_x0, ky0 = g_gpu.area_y0, kx1 = g_gpu.area_x1, ky1 = g_gpu.area_y1, km = g_gpu.semi_mode;
+    for (int i = 0; i < s_nwave; i++) {
+        WaveRow *e = &s_wave[i];
+        for (int j = 0; j < 6; j++) {   /* the move at the vertex's line edge: between the lines either side */
+            int yy = (int)floorf(e->v[j].y + 0.5f), a = yy - 1, b = yy;
+            int ha = a >= 0 && a < VRAM_H && has[a], hb = b >= 0 && b < VRAM_H && has[b];
+            float m = ha && hb ? (S[a] + S[b]) * 0.5f : ha ? S[a] : hb ? S[b] : (float)e->off;
+            e->v[j].x += m - (float)e->off;
+        }
+        s_cur_pic = e->pic;
+        g_gpu.area_x0 = e->ax0; g_gpu.area_y0 = e->ay0; g_gpu.area_x1 = e->ax1; g_gpu.area_y1 = e->ay1;
+        if (e->semi >= 0) g_gpu.semi_mode = e->semi;
+        begin_prim(e->semi, 2);
+        memcpy(alloc_verts(6), e->v, sizeof e->v);
+    }
+    s_cur_pic = keep_pic;
+    g_gpu.area_x0 = kx0; g_gpu.area_y0 = ky0; g_gpu.area_x1 = kx1; g_gpu.area_y1 = ky1; g_gpu.semi_mode = km;
+    s_nwave = 0;
+    s_wave_busy = 0;
+}
+static void wave_add(const Vert v[6], int y0, int y1, int off, int semi) {
+    if (s_nwave && (s_wave[0].pic != s_cur_pic || s_wave[0].ay0 != g_gpu.area_y0)) wave_flush();
+    if (s_nwave >= (int)(sizeof s_wave / sizeof s_wave[0])) wave_flush();
+    WaveRow *e = &s_wave[s_nwave++];
+    memcpy(e->v, v, sizeof e->v);
+    e->y0 = y0; e->y1 = y1; e->off = off; e->semi = semi; e->pic = s_cur_pic;
+    e->ax0 = g_gpu.area_x0; e->ay0 = g_gpu.area_y0; e->ax1 = g_gpu.area_x1; e->ay1 = g_gpu.area_y1;
+}
+
 void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int raw, int semi, int u0, int v0, u32 clut) {
+    int wave_off = g_hw_wave_off;
+    g_hw_wave_off = HW_NO_WAVE;
     if (!ready() || w <= 0 || h <= 0) return;
     /* UV runs one texel per pixel; flipped sprites run backwards from u0 */
     float ul = (float)u0, ur = (float)(u0 + w), vt = (float)v0, vb = (float)(v0 + h);
@@ -1519,7 +1596,8 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
         lay_emit();
         memcpy(s_cur_hd, keep, sizeof keep);
     }
-    begin_prim(semi ? g_gpu.semi_mode : -1, text);
+    int wave = text == 2 && wave_off != HW_NO_WAVE && wave_sigma() > 0;   /* (held: see wave_flush) */
+    if (!wave) begin_prim(semi ? g_gpu.semi_mode : -1, text);
     u32 flags = (textured ? 1u : 0) | (raw ? 2u : 0) | (semi ? 4u : 0) | (g_gpu.mask_set ? 8u : 0);
     if (!textured && x <= 0 && x + w >= 320) flags |= 16u;   /* screen-wide: widened on the wide canvas */
     u32 info[4] = { (tp & 0x1FF) | (flags << 16), clut & 0xFFFF, tw_bits(),
@@ -1538,13 +1616,15 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
                 break;
             }
     }
-    Vert *o = alloc_verts(6);
+    Vert held[6];
+    Vert *o = wave ? held : alloc_verts(6);
     put_vert(&o[0], x0, y0, r, g, b, ul, vt, info);
     put_vert(&o[1], x1, y0, r, g, b, ur, vt, info);
     put_vert(&o[2], x0, y1, r, g, b, ul, vb, info);
     put_vert(&o[3], x1, y0, r, g, b, ur, vt, info);
     put_vert(&o[4], x1, y1, r, g, b, ur, vb, info);
     put_vert(&o[5], x0, y1, r, g, b, ul, vb, info);
+    if (wave) wave_add(held, y, y + h, wave_off, semi ? g_gpu.semi_mode : -1);
     memset(s_cur_hd, 0, sizeof s_cur_hd);
     if (textured) add_reads(tp, clut, lu0, lv0, lu1, lv1);
     HwV c[2] = { { x, y, 0, 0, 0, 0, 0 }, { x + w - 1, y + h - 1, 0, 0, 0, 0, 0 } };

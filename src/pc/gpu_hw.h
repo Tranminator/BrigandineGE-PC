@@ -20,7 +20,8 @@ int  hw_max_scale(void);
 void hw_invalidate(void);                /* VRAM replaced wholesale (reset, state load): resync */
 
 /* drawing (called by gpu.c just before the software rasteriser draws the same thing) */
-void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut);
+/* dy: moved down by a fraction of a game pixel at high resolution (the title's sword cursor), else 0 */
+void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, float dy);
 void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int raw, int semi, int u0, int v0, u32 clut);
 void hw_line(HwV a, HwV b, int gouraud, int semi);
 

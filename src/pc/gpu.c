@@ -178,7 +178,7 @@ static void rune_bg_sides(int x, int y, int ww, u32 col, int raw, int semi, int 
             }
             HwV q[4] = { { x0, y + v0, a0, a0, a0, ua, v0 }, { x1, y + v0, b0, b0, b0, ub, v0 },
                          { x0, y + v1, a1, a1, a1, ua, v1 }, { x1, y + v1, b1, b1, b1, ub, v1 } };
-            hw_poly(q, 4, 1, 1, 0, semi, tp, clut);
+            hw_poly(q, 4, 1, 1, 0, semi, tp, clut, 0);
         }
     s_rune_umax = 255;
 }   /* widescreen.c: the wide battle map (its panel top + 2), else 0 */   /* debug: log every GP0 packet while set (BRIG_GPUDUMP=<vblank>) */
@@ -381,6 +381,9 @@ int gp0_len(u32 cmd) {
     return 1;
 }
 
+/* the title menu's words: where they were drawn, and when (the sword cursor lines up with them) */
+static int s_title_menu_y = -1000;
+static unsigned s_title_menu_vb = 0x80000000u;
 void gpu_gp0_packet(const u32 *w, int n) {
     u32 op = w[0] >> 24;
     if (g_gpu_dump) {
@@ -424,6 +427,23 @@ void gpu_gp0_packet(const u32 *w, int n) {
                 if (i == 1) { tp = (uv >> 16) & 0x1FF; g_gpu.semi_mode = (uv >> 21) & 3; g_gpu.texpage = tp; }
             }
         }
+        /* the title menu's sword cursor (TITLE.BIN, a 64x16 quad) steps 18 rows a line, but the menu's
+         * four lines are not evenly spaced in the game's own picture of them (measured in VRAM: the
+         * blade 1.5, 0.5, 0, 0 rows above the middle of NEW GAME, CONTINUE, TUTORIAL, RECOLLECTION's
+         * letters), so the sword rode high on the first lines. Each line's own move, in half rows: the
+         * whole rows here, the half through the renderer (hw_poly's dy) */
+        float poly_dy = 0;
+        if (tex && quad && clut == 0x7D68 && tp == 0x00C && v[0].v == 0x68 && g_vblank_count - s_title_menu_vb <= 1) {
+            int mny = v[0].y, mxy = v[0].y;
+            for (int i = 1; i < 4; i++) { if (v[i].y < mny) mny = v[i].y; if (v[i].y > mxy) mxy = v[i].y; }
+            int rel = mny - s_title_menu_y - 2;
+            static const int k_dy2[4] = { 3, 1, 0, 0 };
+            if (mxy - mny == 16 && rel >= 0 && rel % 18 == 0 && rel / 18 < 4) {
+                int d2 = k_dy2[rel / 18];
+                for (int i = 0; i < 4; i++) v[i].y += d2 / 2;
+                poly_dy = (d2 & 1) * 0.5f;
+            }
+        }
         {   /* BRIG_SPRTRACE: big textured polygons too (box, uv box, CLUT, texture page) */
             static int st = -1; if (st < 0) st = spr_trace_area();
             if (st && tex) {
@@ -464,7 +484,7 @@ void gpu_gp0_packet(const u32 *w, int n) {
                     hv[0].x = hv[2].x = 0;
                 }   /* (any other polygon reaching into the 320 pixels is drawn whole) */
             }
-            if (!drop) hw_poly(hv, nv, gour, tex, raw, semi, tp, clut);
+            if (!drop) hw_poly(hv, nv, gour, tex, raw, semi, tp, clut, poly_dy);
             /* an opaque, untextured quad over the whole screen (DOMAIN's gradient): the screen's background;
              * the renderer stretches it to the wide sides (semi-transparent ones are fades, left alone) */
             if (g_ws_extra && quad && !tex && !semi) {
@@ -531,6 +551,9 @@ void gpu_gp0_packet(const u32 *w, int n) {
         else if (sz == 1) ww = hh = 1;
         else if (sz == 2) ww = hh = 8;
         else ww = hh = 16;
+        if (tex && clut == 0x7D28 && (g_gpu.texpage & 0x1FF) == 0x08C && u == 0 && v == 0 && ww == 224 && hh == 72) {
+            s_title_menu_y = y; s_title_menu_vb = g_vblank_count;   /* the title menu's words (see the sword) */
+        }
         {   /* BRIG_SPRTRACE: big sprites (pictures drawn from VRAM): where, from which texture page / CLUT */
             static int st = -1; if (st < 0) st = spr_trace_area();
             if (st && tex && ww * hh >= st)

@@ -1345,7 +1345,7 @@ typedef struct {
 } PolyG;
 static PolyG s_pq[128];
 static struct { int y; float cx; } s_pblank[32];   /* blank quads (spaces) skipped among the held ones */
-static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, int held);
+static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, int held, float dy);
 static int pq_cmp(const void *a, const void *b) {
     const PolyG *p = (const PolyG *)a, *q = (const PolyG *)b;
     return p->v[0].y != q->v[0].y ? p->v[0].y - q->v[0].y : (p->cx > q->cx) - (p->cx < q->cx);
@@ -1401,7 +1401,7 @@ static void poly_emit(void) {
             g_gpu.semi_mode = G->semi_mode;
             int ms = g_gpu.mask_set; g_gpu.mask_set = G->mask;
             memcpy(s_cur_hd, G->hd, sizeof s_cur_hd);
-            poly_draw(q, 4, G->gouraud, 1, G->raw, G->semi, G->tpage, G->clut, 1);
+            poly_draw(q, 4, G->gouraud, 1, G->raw, G->semi, G->tpage, G->clut, 1, 0);
             g_gpu.mask_set = ms;
         }
         a = b;
@@ -1412,13 +1412,13 @@ static void poly_emit(void) {
 }
 static void lay_emit(void) { poly_emit(); lay_emit_sprites(); }
 
-void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut) {
+void hw_poly(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, float dy) {
     if (!ready()) return;
     lay_emit_sprites();
-    poly_draw(v, nv, gouraud, textured, raw, semi, tpage, clut, 0);
+    poly_draw(v, nv, gouraud, textured, raw, semi, tpage, clut, 0, dy);
 }
 
-static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, int held) {
+static void poly_draw(const HwV *v, int nv, int gouraud, int textured, int raw, int semi, u32 tpage, u32 clut, int held, float dy) {
     int umin = 255, vmin = 255, umax = 0, vmax = 0;
     for (int i = 0; i < nv; i++) {
         if (v[i].u < umin) umin = v[i].u;
@@ -1499,8 +1499,8 @@ put:
         for (int k = 0; k < 3; k++) {
             const HwV *p = p3[k];
             /* no half-pixel shift: polygons must line up exactly with sprites at high resolution
-             * (a shifted edge leaves a half-native-pixel gap next to a sprite) */
-            put_vert(&o[k], (float)p->x, (float)p->y, gouraud ? p->r : v[0].r, gouraud ? p->g : v[0].g,
+             * (a shifted edge leaves a half-native-pixel gap next to a sprite); dy only for one asked */
+            put_vert(&o[k], (float)p->x, (float)p->y + dy, gouraud ? p->r : v[0].r, gouraud ? p->g : v[0].g,
                      gouraud ? p->b : v[0].b, (float)p->u, (float)p->v, info);
         }
     }

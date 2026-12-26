@@ -59,6 +59,19 @@ static int s_wide_stale;            /* 4:3 screens draw to the scaled VRAM only:
 static int s_side_wait;              /* displays left to hold (0 = none) */
 static u8 s_side_seen[2];            /* per buffer: bit 0 left side drawn since the load, bit 1 right */
 static int s_last_wide;             /* the last hw_display_texture returned the wide picture */
+/* per display buffer: drawn on a 4:3 screen since its wide sides were last drawn, so they hold an older
+ * screen's picture (SELECT RULER's blue, a rune stone). A screen that turns wide shows each buffer as the
+ * game drew it before, and the game draws into one while showing the other: the first frame shown wide
+ * was the 4:3 one with those old sides (a flash of blue at both edges of the black loading screen).
+ * Shown wide, such a buffer gets black sides, as on its 4:3 screen */
+static u8 s_side_old[2];              /* bit 0 the left side, bit 1 the right */
+static int s_side_trust;              /* sides restored with a state: kept until a batch is drawn wide (the
+                                         first frame after the load is drawn 4:3, as ws_frame has not run) */
+static void side_old_mark(int y0, int y1) {
+    if (s_side_trust) return;
+    if (y0 < 240 && y1 > 0) s_side_old[0] = 3;
+    if (y0 < 480 && y1 > 240) s_side_old[1] = 3;
+}
 static int s_vram_stale;            /* buffer batches went to the wide canvas only: the scaled VRAM's
                                        display buffers are out of date (refreshed before they are read) */
 #define WS_BUF_W 320
@@ -675,7 +688,17 @@ static void flush(void) {
     /* each batch is drawn once: a screen shown wide into the wide canvas only, a 4:3 screen into the
      * scaled VRAM only (drawing both halved the frame rate at high scales) */
     extern int g_ws_screen;
-    if (to_wide && !g_ws_screen) { to_wide = 0; s_wide_stale = 1; }
+    if (to_wide && !g_ws_screen) { to_wide = 0; s_wide_stale = 1; side_old_mark(s_ay0, s_ay0 + 240); }
+    if (to_wide) s_side_trust = 0;
+    if (to_wide && s_side_old[s_ay0 >= 240]) {   /* a side drawn on (upper half, half its width out): new */
+        u8 *o = &s_side_old[s_ay0 >= 240];         /* (the battle map's tiles end short of the canvas edge) */
+        float top = (float)(s_ay0 + 120), l = -0.5f * s_wide_e, r = WS_BUF_W + 0.5f * s_wide_e;
+        for (int i = 0; i < s_nverts && *o; i++) {
+            if (s_verts[i].y >= top) continue;
+            if (s_verts[i].x <= l) *o &= ~1;
+            if (s_verts[i].x >= r) *o &= ~2;
+        }
+    }
     if (to_wide) wide_refresh();
     /* a screen that never clears its buffer (its picture covers the 320 pixels): when drawing moves to
      * the other buffer, its wide sides are cleared first, or what is drawn there piles up frame on frame */
@@ -882,6 +905,7 @@ static void resync(void) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         s_side_wait = sides_restore() ? 0 : 6;
         s_side_seen[0] = s_side_seen[1] = 0;
+        s_side_old[0] = s_side_old[1] = 0; s_side_trust = !s_side_wait;
     }
     free(s_sides); s_sides = NULL;
     ht_on_reset();
@@ -1764,7 +1788,11 @@ static void ev_draw(int b) {
     wide_from_vram(rc_make(0, b * 240, 320 * hr, 240));
 }
 /* a write into the display buffers (an upload, a fill, a copy) changes the picture there */
-static void ws_note_write(int x, int y, int w, int h) { if (x < WS_BUF_W && y < WS_BUF_H && w * h > 16) ws_other_draw(); }
+static void ws_note_write(int x, int y, int w, int h) {
+    if (x < WS_BUF_W && y < WS_BUF_H && w * h > 16) ws_other_draw();
+    extern int g_ws_screen;
+    if (!g_ws_screen && x < WS_BUF_W && y < WS_BUF_H) side_old_mark(y, y + h);   /* (see s_side_old) */
+}
 void hw_upload(int x, int y, int w, int h) {
     if (!ready()) return;
     ws_note_write(x, y, w, h);
@@ -1825,6 +1853,8 @@ void hw_fill(int x, int y, int w, int h, u16 c) {
         glBindFramebuffer(GL_FRAMEBUFFER, s_wide_fbo);
         glScissor(x0 * S, r.y0 * S, (x1 - x0) * S, (y1 - r.y0) * S);
         glClear(GL_COLOR_BUFFER_BIT);
+        if (r.x0 == 0 && r.x1 >= WS_BUF_W)   /* (sides cleared with the buffer: not old) */
+            for (int b = 0; b < 2; b++) if (r.y0 <= b * 240 && y1 >= b * 240 + 240) s_side_old[b] = 0;
     }
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1930,6 +1960,17 @@ int hw_display_texture(unsigned *tex, int *w, int *h, int show_vram) {
                 s_last_wide = 1;
                 return 1;
             } else s_side_wait = 0;
+        }
+        if (s_side_old[g_gpu.disp_y / 240]) {   /* (see s_side_old) */
+            int b = g_gpu.disp_y / 240;
+            glBindFramebuffer(GL_FRAMEBUFFER, s_wide_fbo);
+            glEnable(GL_SCISSOR_TEST);
+            glClearColor(0, 0, 0, 0);
+            if (s_side_old[b] & 1) { glScissor(0, b * 240 * S, E * S, 240 * S); glClear(GL_COLOR_BUFFER_BIT); }
+            if (s_side_old[b] & 2) { glScissor((WS_BUF_W + E) * S, b * 240 * S, E * S, 240 * S); glClear(GL_COLOR_BUFFER_BIT); }
+            glDisable(GL_SCISSOR_TEST);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            s_side_old[b] = 0;
         }
         if (tw != s_disp_w || th != s_disp_h) {
             if (s_disp_fbo) glDeleteFramebuffers(1, &s_disp_fbo);

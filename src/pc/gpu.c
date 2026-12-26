@@ -563,14 +563,10 @@ void gpu_gp0_packet(const u32 *w, int n) {
         if (rune) rune_bg_sides(x, y - v, ww, w[0], raw, semi, u, clut, v, hh);
         else if (tex && y % 240 == v && pic_hd_sides(x, y, ww, hh, u, v, w[0], raw, semi, clut)) ws_rune_bg();   /* (a wide screen: its sides kept) */
         /* a plain rectangle over a whole display buffer: a fade over the picture (the loading screen before
-         * a battle darkens its rune picture so, frame by frame). On the rune picture it covers the sides
-         * too, or they stayed lit while the middle went dark */
+         * a battle darkens its rune picture so, frame by frame). It covers the sides by itself: hw_rect
+         * widens a screen-wide plain rectangle on the wide canvas (a second one on each side darkened
+         * them twice: the multiplayer prologue's sepia picture faded in late at the sides) */
         int fade = !tex && x == 0 && y % 240 == 0 && ww >= 320 && hh >= 240;
-        if (g_hw_on && g_ws_extra && fade && ws_rune_screen()) {
-            int E = g_ws_extra;
-            hw_rect(-E, y, E, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, 0, raw, semi, 0, 0, 0);
-            hw_rect(320, y, E, hh, w[0] & 255, (w[0] >> 8) & 255, (w[0] >> 16) & 255, 0, raw, semi, 0, 0, 0);
-        }
         if (g_hw_on && g_ws_extra && !rune && !fade && ws_buf_area()) ws_other_draw();
         /* a 320x240 picture in that same VRAM slot drawn as thin rows, each moved a few pixels (the
          * prologue's burning castle, a heat shimmer): its sides are made from the picture (gpu_hw.c) */

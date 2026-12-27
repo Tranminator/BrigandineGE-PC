@@ -76,6 +76,12 @@ static const struct { const char *file; int num, x, y, w, h, pnum, prow, pcol; c
     /* the pad buttons beside "Decide", "Cancel", "Status"...: 9x9, row 15, second palette */
     { "STAY", 0, 456, 135, 9, 9, 0, 15, 1, "btn-square" }, { "STAY", 0, 472, 135, 9, 9, 0, 15, 1, "btn-cross" },
     { "STAY", 0, 488, 135, 9, 9, 0, 15, 1, "btn-circle" }, { "STAY", 0, 440, 167, 9, 9, 0, 15, 1, "btn-triangle" },
+    /* a screen's title plate (SELECT RULER when choosing a kingdom, RECOLLETION choosing a memory card
+     * slot: the game's spelling), the sword stuck down beside it, the hourglass, and the small sword
+     * pointing at a choice in a dialog box (Yes / No, SLOT 1 / SLOT 2) */
+    { "STAY", 0, 160, 0, 83, 16, 0, 1, 1, "plate-select-ruler" }, { "STAY", 0, 160, 16, 83, 16, 0, 1, 1, "plate-recollection" },
+    { "STAY", 0, 232, 48, 22, 56, 0, 12, 0, "sword-big" },        { "STAY", 0, 400, 108, 24, 12, 0, 7, 0, "sword-small" },
+    { "STAY", 0, 221, 131, 16, 20, 0, 2, 1, "hourglass" },
 };
 #define NPARTS (int)(sizeof PARTS / sizeof PARTS[0])
 
@@ -120,8 +126,10 @@ typedef struct {
 } Tex;
 /* slots: one screen may show many small pictures at once (the strategy map: its flag, the flag's
  * lettering, a command menu's plates, icons and buttons, 20+), and they must all stay; the big ones
- * (a whole screen at render scale 8: ~20 MB each) are bounded by bytes instead */
-#define NTEX 64
+ * (a whole screen at render scale 8: ~20 MB each) are bounded by bytes instead. More slots than
+ * STAY.BIN's parts (all read when it is uploaded) and a screen's pictures together, or the
+ * read-ahead pushes out what is on screen and it is read again and again (SELECT RULER) */
+#define NTEX 256
 #define TEX_BUDGET (256u << 20)
 static Tex s_tex[NTEX];
 static u32 s_clock;

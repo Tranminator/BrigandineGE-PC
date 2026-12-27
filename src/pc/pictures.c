@@ -4,7 +4,7 @@
  * files below is hashed (its index data, row by row, as it lies in VRAM: w/2 words x h). An upload of that
  * size whose words hash the same IS that picture at that place (registered until something else
  * writes over it). After a state load the VRAM is scanned for them (a probe of 8 words from each
- * image's middle row). The drawing's CLUT must be the image's own palette, or a fade of it.
+ * image's middle row, or the nearest row with ink). The drawing's CLUT must be the image's own palette, or a fade of it.
  *
  * The HD file is read on a worker thread when the picture is uploaded, cut to the render scale (area
  * average). A file wider than the picture keeps its sides (whole picture texels of them): the texture
@@ -85,7 +85,8 @@ typedef struct {
     int w8, h;                       /* size in texels (named so for the 8-bit ones; a 4-bit one's 4-bit texels) */
     int tpw;                         /* texels a VRAM word holds: 2 (8-bit), 4 (4-bit: the title's sword cursor) */
     u64 hash;                        /* index data as words in VRAM */
-    u64 probe;                       /* 8 words of the middle row from w8/8 (state-load scan) */
+    u64 probe;                       /* 8 words (state-load scan): of the middle row from w8/8 if not blank */
+    int pkx, pky;                    /* where the probe's words lie (words, rows) */
     u16 pal[256]; int ncol;          /* its palette (CLUT entries in the TIM) */
     int twin;                        /* another picture with the same pixels (palette decides), -1 none */
     int parts;                       /* a sheet: only its parts have HD files (count) */
@@ -207,7 +208,17 @@ static void read_file(int src) {
             P->ncol = cn < 256 ? cn : 256;
             memcpy(P->pal, clut, (size_t)P->ncol * 2);
             P->hash = rect_hash(px, ww, ww, hh);
-            P->probe = fnv(0xcbf29ce484222325ULL, px + (size_t)(hh / 2) * ww + ww / 4, 16);
+            /* the scan passes over blank words: a probe on a blank row (the kingdom names' sheet, a gap
+             * between its two lines) would never be found: the nearest row to the middle with ink there */
+            P->pkx = ww / 4; P->pky = hh / 2;
+            for (int d2 = 0, found = 0; d2 < hh && !found; d2++)
+                for (int sgn = 0; sgn < 2 && !found; sgn++) {
+                    int yy = hh / 2 + (sgn ? -d2 : d2);
+                    if (yy < 0 || yy >= hh || (sgn && !d2)) continue;
+                    const u16 *q = px + (size_t)yy * ww + ww / 4;
+                    if (q[0] | q[1] | q[2] | q[3] | q[4] | q[5] | q[6] | q[7]) { P->pky = yy; found = 1; }
+                }
+            P->probe = fnv(0xcbf29ce484222325ULL, px + (size_t)P->pky * ww + P->pkx, 16);
             P->twin = -1;
             if (num < NT) { pic_of[num] = s_n; poff[num] = p + 12; }
             s_n++;
@@ -325,7 +336,7 @@ static int probe_cmp(const void *a, const void *b) {
     u64 x = ((const u64 *)a)[0], y = ((const u64 *)b)[0];
     return x < y ? -1 : x > y;
 }
-/* each picture's probe: 8 words at (w/4, h/2) of its rect, sorted (made once: the pictures are known at start) */
+/* each picture's probe: 8 words at (pkx, pky) of its rect, sorted (made once: the pictures are known at start) */
 static u64 s_key[NP][2];
 static int s_nk = -1;
 /* the pictures lying whole in VRAM words x0..x1, y0..y1 (end exclusive), found by their probes */
@@ -348,7 +359,7 @@ static void scan_rect(int X0, int Y0, int X1, int Y1) {
                     while (m > 0 && s_key[m - 1][0] == k) m--;
                     for (; m < s_nk && s_key[m][0] == k; m++) {
                         const Pic *P = &s_pic[s_key[m][1]];
-                        int ww = P->w8 / P->tpw, x0 = x - ww / 4, y0 = y - P->h / 2;
+                        int ww = P->w8 / P->tpw, x0 = x - P->pkx, y0 = y - P->pky;
                         if (x0 < X0 || y0 < Y0 || x0 + ww > X1 || y0 + P->h > Y1) continue;
                         if (sheet_here(s_key[m][1], x0, y0) || rect_hash(&g_vram[y0 * VRAM_W + x0], VRAM_W, ww, P->h) == P->hash) {
                             int dup = 0;

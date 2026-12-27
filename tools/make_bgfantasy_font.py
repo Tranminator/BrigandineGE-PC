@@ -8,7 +8,8 @@ rows: A-M, N-Z, a-m, n-z, "0123456789&.,!?'-+=:;" and "()"%/*...<>" (see ROWS). 
 used: HD text draws its own outline and shadow. Each glyph is cut out by its connected parts, traced
 with potrace at 3x and put on its row's baseline. A row's scale comes from its stems against the capital
 rows' (the sheet draws the figures and signs smaller), so every glyph shares one stroke weight and one
-cap height. The bold sheet is a little light: its fill is grown to BOLD_STEM times the regular stem.
+cap height. The bold sheet is a little light: its fill is grown to BOLD_STEM times the regular stem, then
+pressed back to the regular's height (a bold sits on the baseline and stands as tall as the regular).
 
 Needs numpy, scipy, Pillow, fontTools and the potrace program.
 """
@@ -118,6 +119,10 @@ def build(sheet, bold, ref_stem_units=None):
     if bold and ref_stem_units:
         grow = max(0.0, (BOLD_STEM * ref_stem_units - stem_units) / 2 / (CAP / cap_px))
         stem_units += 2 * grow * CAP / cap_px
+    # the growth pressed back in height: flat bottoms on the baseline, capitals CAP tall (grown, the bold
+    # stood 0.045 em taller than the regular and 0.02 below the line; HD text measures letters by the bold,
+    # so the regular labels came out a pixel short: "ATTACK", "Hex", "SKILL" on the status screen)
+    gu = grow * CAP / cap_px; ky = CAP / (CAP + 2 * gu)
     print(f"{os.path.basename(sheet)}: cap {cap_px:.1f} px, stem {stem_cap:.1f} px = {stem_units:.0f} units, "
           f"grow {grow:.2f} px, row scales " + " ".join(f"{scales[k] * cap_px / CAP:.3f}" for k in scales))
     glyphs = {}
@@ -135,7 +140,7 @@ def build(sheet, bold, ref_stem_units=None):
                 rec = RecordingPen()
                 # potrace's svg units -> sheet px (its own translate/scale, at UP x) -> font units, y up from
                 # the row's baseline (x from the sheet's left: shifted to the side bearing in make_font)
-                tp = TransformPen(rec, (sx / UP * sc, 0, 0, -sy / UP * sc, (x0 + tx / UP) * sc, (base - y0 - ty / UP) * sc))
+                tp = TransformPen(rec, (sx / UP * sc, 0, 0, -sy / UP * sc * ky, (x0 + tx / UP) * sc, ((base - y0 - ty / UP) * sc + grow * sc) * ky))   # (grown grow px: grow * sc units)
                 for p in paths: parse_path(p, tp)
                 bp = BoundsPen(None); rec.replay(bp)
                 xmin, ymin, xmax, ymax = bp.bounds
@@ -144,7 +149,7 @@ def build(sheet, bold, ref_stem_units=None):
                 ch = g["ch"]
                 top = 475 if ch.islower() and ch not in "bdfhklt" else CAP if ch.isalnum() else ymax
                 bot = 0 if ch.isalnum() else ymin
-                fy = (base - (y0 + (np.arange(b.shape[0]) + 0.5) / UP)) * sc
+                fy = ((base - (y0 + (np.arange(b.shape[0]) + 0.5) / UP)) * sc + grow * sc) * ky
                 fx = (x0 + (np.arange(b.shape[1]) + 0.5) / UP) * sc
                 clip = 1.2 * (ref_stem_units or stem_units)
                 dl, dr = [], []

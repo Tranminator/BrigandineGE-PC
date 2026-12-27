@@ -635,21 +635,27 @@ static int font_publish(GFont *f) {
     return changed;
 }
 
-/* stem width (cell pixels) of the HD Latin font at em cell pixels per em: its 'l' measured */
+/* stem width (cell pixels) of the HD Latin font at em cell pixels per em: its 'l', measured once per
+ * family and weight at a large size (its coverage across a row) and scaled (a vector font's stems
+ * scale with it). Measured at each size in whole eighths of a pixel, it stepped up and down with the
+ * size: of two labels side by side the smaller could come out with the wider stem and be made less
+ * bold ("Hex MP" against "ATTACK" on the Status screen, the other way round in another family) */
 static float hd_stem(float em, int light) {
-    static float last_em = -1, last = 0; static int last_light = -1; static unsigned last_gen = ~0u;
-    if (em == last_em && light == last_light && last_gen == s_fam_gen) return last;
-    int K = 8, W = 8, H = 24;
-    u8 *c = (u8 *)malloc((size_t)W * K * H * K);
-    float w = 0;
-    if (kanji_hd_draw('l', K, W, H, W * 0.5f, H * 0.75f, em, 1.0f, 99.0f, light, c)) {
-        int y = (int)(H * 0.75f * K - em * 0.3f * K), n = 0;
-        for (int x = 0; x < W * K; x++) n += c[y * W * K + x] >= 128;
-        w = (float)n / K;
+    enum { EM = 48, K = 4, W = 16, H = 64 };
+    static float per_em[2]; static unsigned gen[2] = { ~0u, ~0u };
+    light = light != 0;
+    if (gen[light] != s_fam_gen) {
+        u8 *c = (u8 *)calloc((size_t)W * K * H * K, 1);
+        float w = 0;
+        if (kanji_hd_draw('l', K, W, H, W * 0.5f, H * 0.75f, (float)EM, 1.0f, 99.0f, light, c)) {
+            int y = (int)(H * 0.75f * K - EM * 0.3f * K), n = 0;
+            for (int x = 0; x < W * K; x++) n += c[y * W * K + x];
+            w = (float)n / 255.0f / K;
+        }
+        free(c);
+        per_em[light] = w / EM; gen[light] = s_fam_gen;
     }
-    free(c);
-    last_em = em; last = w; last_light = light; last_gen = s_fam_gen;
-    return w;
+    return per_em[light] * em;
 }
 
 /* one glyph cell (W x h palette indices, idx[j * 24 + i]) drawn as an HD cell at K x into out
@@ -777,6 +783,20 @@ static u8 *embolden(u8 *cov, int PW, int PH, int rad) {
     }
     free(cov);
     return d;
+}
+/* coverage made bolder by rad HD pixels, a fraction too: the two whole radii either side blended (a
+ * label's weight in whole HD pixels each side was a quarter of a game pixel off either way: two labels
+ * side by side, one rounded up and one down, differed in weight) */
+static u8 *embolden_f(u8 *cov, int PW, int PH, float rad) {
+    if (rad <= 0.05f) return cov;
+    int r0 = (int)rad; float fr = rad - (float)r0;
+    if (fr < 0.05f) return embolden(cov, PW, PH, r0);
+    u8 *c1 = (u8 *)malloc((size_t)PW * PH);
+    memcpy(c1, cov, (size_t)PW * PH);
+    u8 *a = embolden(cov, PW, PH, r0), *b = embolden(c1, PW, PH, r0 + 1);
+    for (size_t i = 0; i < (size_t)PW * PH; i++) a[i] = (u8)(a[i] + (b[i] - a[i]) * fr + 0.5f);
+    free(b);
+    return a;
 }
 /* coverage made bolder (r > 0) or thinner (r < 0) by |rx| HD pixels on each side, and bolder by ry
  * above and below (a max / min over a row span, then a max over a column span) */
@@ -1175,7 +1195,12 @@ static int label_size(const GFont *f, const Rules *R, const char *text, int plai
     float base = (float)(b[3] + 1) + r.y0 * sy;
     float stroke = f->stroke, slant = f->slant;
     if (stroke > 0 && !plain) {   /* the weight added below, inside the game's ink height too (it grew into the outline rows) */
-        float rr = (stroke - hd_stem(sy, stroke < 1.5f)) * 0.5f;
+        /* (as much as label_draw adds: from the letters' width, sx. Reserved from their height, more
+         * than was added: "ATTACK" in BG Fantasy stood 16 px for the game's 18) */
+        float iw = (float)(b[2] - b[0] + 1) - slant * ink_h, sx = r.x1 > r.x0 ? iw / (r.x1 - r.x0) : sy;
+        if (sx < sy * 0.6f) sx = sy * 0.6f;
+        if (sx > sy * 1.6f) sx = sy * 1.6f;
+        float rr = (stroke - hd_stem(sx, stroke < 1.5f)) * 0.5f;
         if (rr > 0.5f) rr = 0.5f;
         if (rr > 0 && ink_h > 4 * rr) { sy = (ink_h - 2 * rr) / (r.y1 - r.y0); base = (float)(b[3] + 1) - rr + r.y0 * sy; }
     }
@@ -1247,8 +1272,10 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
      * game's ink columns and made bolder, the round sides of "Decide", "OK", "Mp." went into it) */
     int AP = AUD_P, ABW = (W + 2 * AP) * K, ABH = (h + 2 * AP) * K, M = AP * K, pad[4];
     rules_pads(&R, K, pad);
-    int rad = stroke > 0 && !plain ? (int)floorf((stroke - hd_stem(sy, light)) * 0.5f * K + 0.5f) : 0;
-    if (rad > K / 2) rad = K / 2;
+    /* the weight added: up to the game's stroke from the HD stems' width as drawn, which goes with the
+     * letters' width (sx), not their height (a narrow family stretched to the game's width came out
+     * bolder than the game, a wide one squeezed lighter) */
+    float rad = 0;
     u8 *big = (u8 *)calloc((size_t)ABW * ABH, 1);
     for (int p = 0; p < np; p++) {
         Run r;
@@ -1276,6 +1303,8 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
         u8 *pc = NULL; int sh = 0;
         for (int it = 0; it < 6; it++) {
             float x0 = px0[p] + (ink_w - (r.x1 - r.x0) * sx - trk * (float)(r.n - 1)) * 0.5f + (G ? G->dx : 0);   /* centred if the width was clamped */
+            rad = stroke > 0 && !plain ? (stroke - hd_stem(sx, light)) * 0.5f * K : 0;
+            if (rad > K / 2) rad = K / 2;
             free(pc); pc = (u8 *)calloc((size_t)ABW * ABH, 1);
             int dr = 0;
             for (int k = 0; k < r.n; k++) {
@@ -1287,7 +1316,7 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
             }
             if (!dr) break;
             drawn = 1;
-            pc = embolden(pc, ABW, ABH, rad);
+            pc = embolden_f(pc, ABW, ABH, rad);
             int x0p = 1 << 30, x1p = -(1 << 30);
             for (int Y = 0; Y < ABH; Y++) for (int X = 0; X < ABW; X++) if (pc[(size_t)Y * ABW + X] >= 128) {
                 if (X - M < x0p) x0p = X - M;
@@ -1296,7 +1325,7 @@ static int label_draw(GFont *f, const u8 *idx, int W, int h, const char *text, i
             if (x1p < x0p) break;
             int need = x1p - x0p + 1, room = hi - lo + 1;
             /* narrowed till it fits (the weight added does not narrow with it) */
-            if (need > room && room > 2 * rad && it < 5) { float q = (float)(room - 2 * rad) / (need - 2 * rad) * 0.995f; sx *= q; trk *= q; continue; }
+            if (need > room && room > 2 * rad && it < 5) { float q = (room - 2 * rad) / (need - 2 * rad) * 0.995f; sx *= q; trk *= q; continue; }
             sh = x0p < lo ? lo - x0p : x1p > hi ? hi - x1p : 0;
             break;
         }
@@ -1897,8 +1926,13 @@ static void label_group(const Ent *e, LGroup *G) {
     G->slant = nsl ? medianf(sl, nsl) : 0;   /* (label_slant: the UI sheet's labels stand upright) */
     {   /* the weight label_draw adds, inside that height too (the letters made bolder grew into the
          * outline rows: "Str.", "Ranking" on top, "Hp.", "Exp." below) */
+        /* (as much as label_draw adds: from the row's letter width, sy * G->w, the labels' median below) */
         int light = !LABELS[e->def].plaque && G->stroke > 0 && G->stroke < 1.5f;
-        float r = G->stroke > 0 && !LABELS[e->def].plaque ? (G->stroke - hd_stem(G->sy, light)) * 0.5f : 0;
+        for (int k = 0; k < nw; k++) ws[k] = (iw[k] - G->slant * (G->base - top)) / rw[k];
+        float sx = medianf(ws, nw);
+        if (sx < G->sy * 0.6f) sx = G->sy * 0.6f;
+        if (sx > G->sy * 1.6f) sx = G->sy * 1.6f;
+        float r = G->stroke > 0 && !LABELS[e->def].plaque ? (G->stroke - hd_stem(sx, light)) * 0.5f : 0;
         if (r > 0.5f) r = 0.5f;
         float hi = ytop > cap ? ytop : cap, lo = ybot;
         if (desc_any) { float asc, desc; kanji_hd_vext(&asc, &desc, 0); if (desc < lo) lo = desc; }

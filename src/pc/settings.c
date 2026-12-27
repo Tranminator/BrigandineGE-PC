@@ -71,7 +71,7 @@ void settings_load(void) {
             else if (sscanf(line, "window_scale=%d", &v) == 1) g_settings.window_scale = clamp_range(v, 1, 4);
             else if (sscanf(line, "widescreen=%d", &v) == 1) g_settings.widescreen = clamp_range(v, 0, 2);
             else if (sscanf(line, "hd_text=%d", &v) == 1) g_settings.hd_text = v != 0;
-            else if (sscanf(line, "hd_font=%d", &v) == 1) g_settings.hd_font = clamp_range(v, 0, 2);
+            else if (sscanf(line, "hd_font=%d", &v) == 1) g_settings.hd_font = clamp_range(v, 0, 3);
             else if (sscanf(line, "hd_portraits=%d", &v) == 1) g_settings.hd_portraits = v != 0;
             else if (sscanf(line, "hd_castles=%d", &v) == 1) g_settings.hd_castles = v != 0;
             else if (sscanf(line, "hd_events=%d", &v) == 1) g_settings.hd_events = v != 0;
@@ -109,7 +109,7 @@ void settings_load(void) {
     if ((e = getenv("BRIG_SPECIAL_CLASS"))) g_settings.special_class_change = atoi(e) != 0;
     if ((e = getenv("BRIG_REBIRTH"))) g_settings.rebirth_elixir = atoi(e) != 0;
     if ((e = getenv("BRIG_REBIRTH_AI"))) g_settings.rebirth_ai = atoi(e) != 0;
-    if ((e = getenv("BRIG_HD_FONT_FAMILY"))) g_settings.hd_font = clamp_range(atoi(e), 0, 2);
+    if ((e = getenv("BRIG_HD_FONT_FAMILY"))) g_settings.hd_font = clamp_range(atoi(e), 0, 3);
     settings_apply();
 }
 
@@ -127,7 +127,7 @@ void settings_save(void) {
                "# ff_speed = fast-forward (hold Tab): 2 / 3 / 4 = times the game's speed, 0 = as fast as it can\nff_speed=%d\n"
                "# disc in the drive at the last session (1 / 2): the next start boots that disc\ndisc=%d\n"
                "# hd_text 0/1 = the game's text drawn with a vector font at the render scale (2x and up)\nhd_text=%d\n"
-               "# hd_font = its font: 0 PT Sans Narrow / 1 Noto Sans / 2 Inter\nhd_font=%d\n"
+               "# hd_font = its font: 0 PT Sans Narrow / 1 Noto Sans / 2 Inter / 3 BG Fantasy\nhd_font=%d\n"
                "# hd_portraits 0/1 = portraits drawn from HD images in hd/portraits of this folder (2x and up)\nhd_portraits=%d\n"
                "# hd_castles 0/1 = strategy-map castles drawn from HD images in hd/castles of this folder (2x and up)\nhd_castles=%d\n"
                "# hd_events 0/1 = event pictures drawn from HD images in hd/events of this folder (2x and up)\nhd_events=%d\n"

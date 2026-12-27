@@ -225,7 +225,7 @@ the interface art ("Hp.", "EXPERT!", "Item", "Status"…), and the intro's "E3 S
 - Characters the font does not have, or that the English patch draws in place of others, keep the game's
   pixels. Sprites, portraits and maps keep their original pixels.
 - Font (`F2` → Graphics → HD text font, `hd_font=` in settings.cfg): **PT Sans Narrow** (default, narrow
-  like the game's letters), **Noto Sans** or **Inter**.
+  like the game's letters), **Noto Sans**, **Inter** or **BG Fantasy** (a fantasy face made for this port).
 
 ### HD portraits
 
@@ -612,6 +612,7 @@ Settings overrides: `BRIG_BGM_VOLUME`, `BRIG_SFX_VOLUME`, `BRIG_MOVIE_VOLUME` (p
 | `assets/fonts/MPLUS1p-Medium.ttf` | M PLUS 1p, © The M+ Project Authors. HD text | SIL OFL 1.1 (`OFL-MPLUS1p.txt`) |
 | `assets/fonts/NotoSans-*.ttf` | Noto Sans, © The Noto Project Authors. Optional HD text font | SIL OFL 1.1 (`OFL-NotoSans.txt`) |
 | `assets/fonts/Inter-*.ttf` | Inter, © The Inter Project Authors. Optional HD text font, intro credits | SIL OFL 1.1 (`OFL-Inter.txt`) |
+| `assets/fonts/BGFantasy-*.ttf` | BG Fantasy, © The BG Fantasy Project Authors. Made for this port from drawn specimen sheets (`tools/make_bgfantasy_font.py`). Optional HD text font, free for anyone to use | SIL OFL 1.1 (`OFL-BGFantasy.txt`) |
 
 Dear ImGui (MIT) and stb_image (public domain / MIT) are fetched by CMake at build time.
 

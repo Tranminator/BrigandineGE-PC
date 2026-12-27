@@ -229,6 +229,8 @@ static const struct { const char *name, *bold, *regular; float min_width; } HD_F
     { "PT Sans Narrow", "assets/fonts/PT_Sans-Narrow-Web-Bold.ttf", "assets/fonts/PT_Sans-Narrow-Web-Regular.ttf", 0.97f },
     { "Noto Sans",      "assets/fonts/NotoSans-Bold.ttf",           "assets/fonts/NotoSans-Regular.ttf",           0.80f },
     { "Inter",          "assets/fonts/Inter-Bold.ttf",              "assets/fonts/Inter-Regular.ttf",              0.80f },
+    // made for this port from drawn specimen sheets (tools/make_bgfantasy_font.py)
+    { "BG Fantasy",     "assets/fonts/BGFantasy-Bold.ttf",          "assets/fonts/BGFantasy-Regular.ttf",          0.80f },
 };
 #define HD_NFAM ((int)(sizeof HD_FAMILIES / sizeof HD_FAMILIES[0]))
 static struct { int state; stbtt_fontinfo bold, regular; int has_regular; } s_fam[HD_NFAM];   // state: 0 untried, 1 ok, -1 none

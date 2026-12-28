@@ -99,6 +99,13 @@ static const struct { const char *file; int num, x, y, w, h, pnum, prow, pcol; c
     { "STAY", 1, 0, 56, 256, 12, 1, 12, 0, "runes-big-1" }, { "STAY", 1, 0, 72, 128, 12, 1, 12, 0, "runes-big-2" },
     /* the "LV." plate (ORDER panel, battle bar, deploy list): the plate alone, its HD label "LV." drawn over it */
     { "STAY", 0, 304, 40, 32, 8, 0, 7, 0, "lv-plate" },
+    /* the flag on each castle of the strategy map: 6 frames waving (24x16 at 256|280, 0|16|32) and one
+     * drooping (16x16), coloured by the owner (rows 0-5 the kingdoms, 6 grey: nobody's); the circled
+     * numbers 1-5 before the units in the deploy list and on the battle map while placing them */
+#define CFLAG(r) { "STAY", 0, 256, 0, 48, 48, 0, r, 0, "castle-flag-" #r }, { "STAY", 0, 440, 32, 16, 16, 0, r, 0, "castle-droop-" #r }, \
+                 { "STAY", 0, 256, 72, 40, 8, 0, r, 0, "deploy-num-" #r }
+    CFLAG(0), CFLAG(1), CFLAG(2), CFLAG(3), CFLAG(4), CFLAG(5), CFLAG(6),
+#undef CFLAG
 };
 #define NPARTS (int)(sizeof PARTS / sizeof PARTS[0])
 

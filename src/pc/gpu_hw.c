@@ -672,8 +672,10 @@ static int s_nlblank;
 static struct { int on, y, h, end, lx; float pen; } s_ll;   /* lx: the last glyph's x */
 /* the lines laid out this frame, each where the game's ended and where the HD letters end: a small
  * sprite the game sets right after a line's last letter (the A / B mark after a magic's name, "Healing
- * Word" then its mark) follows the HD letters, else it sat on the last letter or off it */
-typedef struct { int y, h, end, lx; float pen, rise; } LineEnd;
+ * Word" then its mark) follows the HD letters, else it sat on the last letter or off it; one set just
+ * before a line's first letter (sx: the circled troop number before a knight in the deploy list) rises
+ * with the HD letters */
+typedef struct { int y, h, end, lx, sx; float pen, rise; } LineEnd;
 static LineEnd s_le[128];
 static int s_nle;
 /* the laid lines of the last two frames drawn (one per display buffer: the game draws to each in turn) */
@@ -1274,7 +1276,7 @@ static void lay_emit_sprites(void) {
         s_ll.on = 1; s_ll.y = L->y; s_ll.h = L->h; s_ll.end = L->x + L->w; s_ll.lx = L->x; s_ll.pen = pen;
         {   /* (the same line goes on: its end moves; else a new line) */
             int k = s_nle ? (s_nle - 1) % 128 : -1;
-            if (!(k >= 0 && cont && s_le[k].y == L->y && s_le[k].h == L->h)) k = s_nle++ % 128;
+            if (!(k >= 0 && cont && s_le[k].y == L->y && s_le[k].h == L->h)) { k = s_nle++ % 128; s_le[k].sx = L->x + L->gl; }
             s_le[k].y = L->y; s_le[k].h = L->h; s_le[k].end = L->x + L->w; s_le[k].lx = L->x; s_le[k].pen = pen; s_le[k].rise = L->rise;
             if (!(cont || run) || !nsg) { sg[nsg].a = i; sg[nsg].y = L->y; sg[nsg].h = L->h; sg[nsg].gx0 = L->x + L->gl; sg[nsg].hx0 = qx + L->ox; sg[nsg].cont0 = cont; nsg++; }
             sg[nsg - 1].b = i + 1; sg[nsg - 1].gx1 = L->x + L->gr + 1; sg[nsg - 1].hx1 = pen; sg[nsg - 1].le = k;
@@ -1642,6 +1644,22 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
                 if (getenv("BRIG_HD_TRACE")) rt_log("[lay] mark at %d,%d follows its line: %+.2f, %+.2f", x, y, d, -s_le[k].rise);
                 break;
             }
+    }
+    if (textured && text != 1 && w <= 10 && h <= 10 && y0 == (float)y) {   /* a mark just before a line's first letter: as high as the HD letters */
+        /* (a small mark only: the 16x16 item icons before their names stay where the game sets them) */
+        /* (the game may draw it before its line: the line laid this frame or one of the last two) */
+        int done = 0;
+        for (int f = 0; f < 3 && !done; f++) {
+            const LineEnd *le = f == 0 ? s_le : s_lold[f - 1];
+            int nl = f == 0 ? s_nle : s_nlold[f - 1];
+            for (int k = 0, n = nl < 128 ? nl : 128; k < n; k++) {
+                const LineEnd *q = &le[k];
+                if (x + w > q->sx - 1 || x + w < q->sx - 5 || y < q->y - 2 || y + h > q->y + q->h + 2 || q->rise == 0) continue;
+                y0 -= q->rise; y1 -= q->rise; done = 1;
+                if (getenv("BRIG_HD_TRACE")) rt_log("[lay] mark at %d,%d before its line rises %+.2f", x, y, -q->rise);
+                break;
+            }
+        }
     }
     Vert held[6];
     Vert *o = wave ? held : alloc_verts(6);

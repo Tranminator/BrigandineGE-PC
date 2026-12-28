@@ -657,6 +657,27 @@ static float hd_stem(float em, int light) {
     }
     return per_em[light] * em;
 }
+/* the stem the characters' strokes are thickened against (cell_draw: morph adds whole HD pixels to the
+ * ink at least half covered): its 'l' drawn at that very size, the pixels at least half covered counted.
+ * hd_stem's true width (for labels) is thinner by the antialiased edges: drawn against it the letters
+ * came out an HD pixel bolder each way, the shadow under 'g' / 'y' past the cell's last row, and the 'm'
+ * (narrowed to its cell, thickened less) thin among them (Noto, Inter: names, classes, dialogue) */
+static float hd_stem_px(float em, int light) {
+    static struct { float em; int light; unsigned gen; float w; } c8[8]; static int nxt;
+    light = light != 0;
+    for (int i = 0; i < 8; i++) if (c8[i].em == em && c8[i].light == light && c8[i].gen == s_fam_gen) return c8[i].w;
+    enum { K = 8, W = 8, H = 24 };
+    u8 *c = (u8 *)calloc((size_t)W * K * H * K, 1);
+    float w = 0;
+    if (kanji_hd_draw('l', K, W, H, W * 0.5f, H * 0.75f, em, 1.0f, 99.0f, light, c)) {
+        int y = (int)(H * 0.75f * K - em * 0.3f * K), n = 0;
+        for (int x = 0; x < W * K; x++) n += c[y * W * K + x] >= 128;
+        w = (float)n / K;
+    }
+    free(c);
+    int i = nxt++ & 7; c8[i].em = em; c8[i].light = light; c8[i].gen = s_fam_gen; c8[i].w = w;
+    return w;
+}
 
 /* one glyph cell (W x h palette indices, idx[j * 24 + i]) drawn as an HD cell at K x into out
  * (one palette index per pixel, row stride ostride), with its font's size, baseline and colour rules.
@@ -1024,7 +1045,7 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
             em = ink_h / (box[3] - box[1]);
             base = (float)(b[3] + 1) + box[1] * em;
             /* (its middle line across the game's: the HD stroke is thicker than the game's 1 pixel) */
-            float sw = hd_stem(em, f->stroke > 0 && f->stroke < 1.5f) * 1.3f;
+            float sw = hd_stem_px(em, f->stroke > 0 && f->stroke < 1.5f) * 1.3f;
             wfac = (ink_w - 1 + sw) / ((box[2] - box[0]) * em);
             if (wfac > 4) wfac = 4;
         }
@@ -1078,7 +1099,7 @@ static int cell_draw(GFont *f, const u8 *idx, int W, int h, unsigned u, int K, u
         kanji_hd_set_slant(0, 0);
         if (!drew) { free(cov); return 0; }
         if (t == 0) {
-            float stem = hd_stem(em, light), want = f->stroke > stem ? f->stroke : stem;
+            float stem = hd_stem_px(em, light), want = f->stroke > stem ? f->stroke : stem;
             if (want > stem + 0.6f) want = stem + 0.6f;   /* (bolder closes the counters of small letters: a 6 like an 8) */
             if (!light && em < 12) want = stem;   /* a heavy font is drawn in the HD bold, already its weight: made bolder
                                         * still, small letters / digits fill in (the game's 2-pixel stems in a 5-pixel digit).

@@ -9,7 +9,8 @@ used: HD text draws its own outline and shadow. Each glyph is cut out by its con
 with potrace at 3x and put on its row's baseline. A row's scale comes from its stems against the capital
 rows' (the sheet draws the figures and signs smaller), so every glyph shares one stroke weight and one
 cap height. The bold sheet is a little light: its fill is grown to BOLD_STEM times the regular stem, then
-pressed back to the regular's height (a bold sits on the baseline and stands as tall as the regular).
+pressed back to the regular's height (a bold sits on the baseline and stands as tall as the regular); the
+regular's tails are made as short as the bold's (HD text sizes the letters by the bold).
 
 Needs numpy, scipy, Pillow, fontTools and the potrace program.
 """
@@ -199,6 +200,22 @@ def raise_xheight(glyphs):
         glyphs[ch] = (out, *bp.bounds[0::2], *bp.bounds[1::2], dl * sx, dr * sx)
 
 
+def match_descenders(glyphs, ref):
+    """below the baseline, the regular made as deep as the bold (y < 0 scaled): HD text sizes the letters
+    by the bold, whose tails the press back to the regular's cap height shortened ('y' 0.206 em for the
+    regular's 0.231), so the regular's tails and their shadow came out past the cell's last row (cut flat
+    under "Fluffy", "Poop" on the ORDER panel)"""
+    d, dr = min(glyphs[c][3] for c in "gjpqy"), min(ref[c][3] for c in "gjpqy")
+    s = dr / d
+    print(f"  descenders {d:.0f} -> {dr:.0f} (x{s:.3f} below the baseline)")
+    for ch, (rec, xmin, xmax, ymin, ymax, dl, dr_) in list(glyphs.items()):
+        if ymin >= 0: continue
+        out = RecordingPen()
+        for op, a in rec.value: getattr(out, op)(*[(pt[0], pt[1] * s if pt[1] < 0 else pt[1]) for pt in a])
+        bp = BoundsPen(None); out.replay(bp)
+        glyphs[ch] = (out, *bp.bounds[0::2], *bp.bounds[1::2], dl, dr_)
+
+
 def make_font(glyphs, stem, style, out):
     names = {".notdef": ".notdef", " ": "space"}
     order = [".notdef", "space"]; cmap = {0x20: "space"}; tt = {}; adv = {}
@@ -244,9 +261,10 @@ def main():
     reg, stem_r = build(sys.argv[1], False)
     stem_r /= REG_STEM   # (the sheet's: the bold's weight and both fonts' side bearings go by it)
     raise_xheight(reg)
-    make_font(reg, stem_r, "Regular", os.path.join(outdir, "BGFantasy-Regular.ttf"))
     bol, stem_b = build(sys.argv[2], True, stem_r)
     raise_xheight(bol)
+    match_descenders(reg, bol)
+    make_font(reg, stem_r, "Regular", os.path.join(outdir, "BGFantasy-Regular.ttf"))
     make_font(bol, stem_r * 1.1, "Bold", os.path.join(outdir, "BGFantasy-Bold.ttf"))   # (bold: a little more air)
 
 

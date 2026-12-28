@@ -1627,7 +1627,7 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     u32 info[4] = { (tp & 0x1FF) | (flags << 16), clut & 0xFFFF, tw_bits(),
                     (u32)lu0 | ((u32)lv0 << 8) | ((u32)lu1 << 16) | ((u32)lv1 << 24) };
     float x0 = (float)x, y0 = (float)y, x1 = (float)(x + w), y1 = (float)(y + h);
-    if (textured && !text && s_nle && w <= 16 && h <= 16) {   /* a mark right after a laid line */
+    if (textured && text != 1 && s_nle && w <= 16 && h <= 16) {   /* a mark right after a laid line (its HD picture too) */
         for (int k = 0, n = s_nle < 128 ? s_nle : 128; k < n; k++)
             if (x >= s_le[k].end - 1 && x <= s_le[k].end + 1 && y >= s_le[k].y && y + h <= s_le[k].y + s_le[k].h + 2) {
                 /* (and as high as the HD letters sit; a pixel further off than the game's: its 1 px gap

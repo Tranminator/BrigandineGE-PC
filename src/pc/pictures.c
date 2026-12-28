@@ -82,6 +82,21 @@ static const struct { const char *file; int num, x, y, w, h, pnum, prow, pcol; c
     { "STAY", 0, 160, 0, 83, 16, 0, 1, 1, "plate-select-ruler" }, { "STAY", 0, 160, 16, 83, 16, 0, 1, 1, "plate-recollection" },
     { "STAY", 0, 232, 48, 22, 56, 0, 12, 0, "sword-big" },        { "STAY", 0, 400, 108, 24, 12, 0, 7, 0, "sword-small" },
     { "STAY", 0, 221, 131, 16, 20, 0, 2, 1, "hourglass" },
+    /* the feather pointing at a unit (ORDER, deploying...): 3 frames of its flap, 26x32 in 32-texel cells */
+    { "STAY", 0, 256, 88, 90, 32, 0, 7, 0, "feather" },
+    /* the status screens: a unit's element gems (7x7, one palette a colour: 0 red, 1 blue, 2 grey, 3 green,
+     * 4 white, 5 black, 8 dark grey), the class stars above the portrait (5x5) and after the class on the
+     * last page (10x10: a monster, a knight's higher class), the Gr / Sk ratings (X, triangle, circle,
+     * double circle, dash: 13x13 in 16-row cells, coloured from TIM 1's row 0), the circled A / B
+     * after a spell's name, and the knight's gold rune on the last page (TIM 1: two rows of 12x12 runes in
+     * 16-texel cells, 16 and 8 of them) */
+#define GEM(r) { "STAY", 0, 328, 72, 7, 7, 0, r, 0, "gem-" #r }
+    GEM(0), GEM(1), GEM(2), GEM(3), GEM(4), GEM(5), GEM(8),
+#undef GEM
+    { "STAY", 0, 456, 42, 5, 5, 0, 10, 0, "star" },     { "STAY", 0, 400, 166, 10, 10, 0, 10, 0, "star-big" },
+    { "STAY", 0, 216, 48, 13, 77, 1, 0, 0, "grsk" },
+    { "STAY", 0, 392, 144, 8, 8, 0, 2, 0, "circle-a" }, { "STAY", 0, 408, 144, 8, 8, 0, 2, 0, "circle-b" },
+    { "STAY", 1, 0, 56, 256, 12, 1, 12, 0, "runes-big-1" }, { "STAY", 1, 0, 72, 128, 12, 1, 12, 0, "runes-big-2" },
 };
 #define NPARTS (int)(sizeof PARTS / sizeof PARTS[0])
 

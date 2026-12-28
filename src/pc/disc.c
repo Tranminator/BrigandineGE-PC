@@ -19,7 +19,10 @@ static char g_paths[2][1024];
 static int open_slot(int i, const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
-    if (g_imgs[i]) fclose(g_imgs[i]);
+    if (g_imgs[i]) {   /* (the one in the drive, if it was: the new file goes in its place, not a closed one) */
+        if (g_disc == g_imgs[i]) g_disc = f;
+        fclose(g_imgs[i]);
+    }
     g_imgs[i] = f;
     snprintf(g_paths[i], sizeof g_paths[i], "%s", path);
     return 1;

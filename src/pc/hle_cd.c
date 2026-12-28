@@ -215,6 +215,47 @@ int hook_f_main_8004C64C(Ctx *c) {
     return 1;
 }
 
+/* RECOLLECTION (OVER4) has its own copy of the routine, ov4 func 800BE098, called each frame until it
+ * returns 1 (done) or -1 (cancelled): a memory on the other disc (New Almekia Credits...) asks for it
+ * there. Its state 800C2AC8 = 30 waits on the lid under "Insert disk N"; the disc it wants is
+ * 800C2AD9 (1 / 2), the one it has 800C2AD8. Here, at that state, the other image goes in and the
+ * routine's own check (ov4 800BE804: sets both, 0x800A5FCC and the LBAs) runs; on success the steps
+ * it takes after its check are done (the message closed, state 100) and it goes on from there, so it
+ * returns 1 as on the console. Without the image (or a failed check) its "Insert disk" screen stays. */
+#define OV4_STATE 0x800C2AC8u
+int hook_f_ov4_800BE098(Ctx *c) {
+    int have = rd8(0x800C2AD8u), want = rd8(0x800C2AD9u);
+    if (rd32(OV4_STATE) != 30 || (want != 1 && want != 2) || have == want) return 0;
+    char msg[128];
+    int was = disc_current();
+    if (!disc_select(want - 1)) {
+        static int said;
+        if (!said++) {
+            snprintf(msg, sizeof msg, "Disc %d image not found: put it next to Disc %d, or pass it as the 2nd argument", want, 3 - want);
+            rt_log("[disc] RECOLLECTION asks for Disc %d: %s", want, msg);
+            ui_toast(msg);
+        }
+        return 0;                                     /* the game's own "Insert disk" screen */
+    }
+    Ctx k = *c;                                       /* (the routine itself then runs with the caller's registers) */
+    f_ov4_800BE804(&k);
+    if (!k.r[2] || rd8(0x800C2AD8u) != want) {
+        rt_log("[disc] RECOLLECTION: Disc %d check failed, the game's screen stays", want);
+        disc_select(was);
+        return 0;
+    }
+    k = *c;
+    k.r[4] = rd32(0x800A6824u);                       /* (as after its check: the message closed...) */
+    f_main_8001C040(&k);
+    wr32(0x800A6854u, 3);
+    wr32(0x800A69ACu, 0);
+    wr32(OV4_STATE, 100);
+    snprintf(msg, sizeof msg, "Disc %d", want);
+    rt_log("[disc] RECOLLECTION asks for Disc %d: swapped in", want);
+    ui_toast(msg);
+    return 0;                                         /* ...and the routine goes on from state 100 */
+}
+
 /* after a save-state load: the drive holds the disc the game believes it has */
 void disc_sync_from_ram(void) {
     if (!disc_select((int)(rd32(RAM_DISC) & 1))) disc_select(0);

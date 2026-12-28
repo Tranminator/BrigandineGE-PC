@@ -1596,6 +1596,9 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     int pic = textured && !g_gpu.tw_mw && !g_gpu.tw_mh && (pt_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd) ||
                                                                 px_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd));
     if (pic) { s_cur_pic = s_cur_hd[0]; s_cur_hd[0] = 0; }
+    /* a plate drawn from an HD picture with an HD label on it ("LV."): its letters drawn over it */
+    u32 over[4]; int has_over = 0;
+    if (pic && !g_gpu.flip_x && !g_gpu.flip_y) { ht_letters(1); has_over = ht_lookup(tp, clut, lu0, lv0, lu1, lv1, over); ht_letters(0); }
     int text = pic ? 2 : textured && !g_gpu.tw_mw && !g_gpu.tw_mh && ht_lookup(tp, clut, lu0, lv0, lu1, lv1, s_cur_hd);
     LayG *L = s_nlay < (int)(sizeof s_lay / sizeof s_lay[0]) ? &s_lay[s_nlay] : NULL;
     if (text == 1 && L && !g_gpu.flip_x && !g_gpu.flip_y && ht_lay(&L->ox, &L->adv, &L->cw, &L->cu, &L->gl, &L->gr, &L->cls)) {   /* held: laid out with its line */
@@ -1650,6 +1653,18 @@ void hw_rect(int x, int y, int w, int h, int r, int g, int b, int textured, int 
     put_vert(&o[5], x0, y1, r, g, b, ul, vb, info);
     if (wave) wave_add(held, y, y + h, wave_off, semi ? g_gpu.semi_mode : -1);
     memset(s_cur_hd, 0, sizeof s_cur_hd);
+    if (has_over && !wave) {
+        memcpy(s_cur_hd, over, sizeof over);
+        begin_prim(semi ? g_gpu.semi_mode : -1, 1);
+        Vert *t = alloc_verts(6);
+        put_vert(&t[0], x0, y0, r, g, b, ul, vt, info);
+        put_vert(&t[1], x1, y0, r, g, b, ur, vt, info);
+        put_vert(&t[2], x0, y1, r, g, b, ul, vb, info);
+        put_vert(&t[3], x1, y0, r, g, b, ur, vt, info);
+        put_vert(&t[4], x1, y1, r, g, b, ur, vb, info);
+        put_vert(&t[5], x0, y1, r, g, b, ul, vb, info);
+        memset(s_cur_hd, 0, sizeof s_cur_hd);
+    }
     if (textured) add_reads(tp, clut, lu0, lv0, lu1, lv1);
     HwV c[2] = { { x, y, 0, 0, 0, 0, 0 }, { x + w - 1, y + h - 1, 0, 0, 0, 0, 0 } };
     before_sw_write(prim_bounds(c, 2));

@@ -23,6 +23,7 @@ void ht_on_copy(int sx, int sy, int dx, int dy, int w, int h);
 void ht_on_reset(void);                              /* VRAM replaced wholesale (state load, resync) */
 /* HD cell for a textured primitive: 1 and the 4 vertex words for the text shader when there is one */
 int  ht_lookup(u32 tpage, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]);
+void ht_letters(int on);                      /* ht_lookup then gives a plate label's letters alone (over its HD picture) */
 /* after a hit: the glyph is laid out in its line (its pen origin and advance in cell pixels, the cell's
  * width and its first texel column in the page); 0 = drawn where the game draws it */
 int  ht_lay(float *ox, float *adv, int *cw, int *cu, int *gl, int *gr, int *cls);   /* gl, gr: the game's ink columns; cls: 0 other, 1 digit, 2 punctuation, 3 letter */

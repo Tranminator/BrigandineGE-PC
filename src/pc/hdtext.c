@@ -72,6 +72,7 @@ typedef struct Ent {
     int fail_K; unsigned fail_ver;   /* nothing could be drawn at this scale / font version */
     struct Ent *next_same;      /* other entries of the same image */
     struct LayC *lc;            /* per cell, laid out in its line (NULL / !ok: drawn where the game's is) */
+    u8 *pxl; int axl, ayl; unsigned genl;   /* a plate's label: its letters alone (drawn over an HD picture of the plate) */
 } Ent;
 static Ent **s_tab; static int s_tab_cap, s_tab_n;    /* by image hash (first entry of a chain) */
 static Ent **s_all; static int s_all_n, s_all_cap;
@@ -149,12 +150,16 @@ void ht_gl_reset(void) {
     if (s_atlas) { glDeleteTextures(1, &s_atlas); s_atlas = 0; }
     s_gen++; s_nshelf = 0; s_at_top = 0;
 }
-static void atlas_upload(Ent *e) {
+static void atlas_upload_px(const Ent *e, int ax, int ay, const u8 *px) {
     glBindTexture(GL_TEXTURE_2D, s_atlas);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, e->ax, e->ay, e->sw * e->K, e->sh * e->K, GL_RED, GL_UNSIGNED_BYTE, e->px);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, ax, ay, e->sw * e->K, e->sh * e->K, GL_RED, GL_UNSIGNED_BYTE, px);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glBindTexture(GL_TEXTURE_2D, 0);
+}
+static void atlas_upload(Ent *e) {
+    atlas_upload_px(e, e->ax, e->ay, e->px);
+    if (e->pxl && e->genl == s_gen) atlas_upload_px(e, e->axl, e->ayl, e->pxl);
 }
 
 /* ------------------------------------------------------------------ glyph identity */
@@ -2292,6 +2297,17 @@ static int ent_make(Ent *e) {
     }
     int same = e->px && e->K == K;
     free(e->px); e->px = px; e->K = K; e->ver = ent_ver(e);
+    free(e->pxl); e->pxl = NULL;
+    if (e->kind == 3 && LABELS[e->def].plaque) {   /* the letters alone: what differs from the plate under them */
+        u8 *txt = (u8 *)malloc((size_t)e->sw * e->sh), *base = (u8 *)malloc((size_t)e->sw * e->sh);
+        label_split(e, txt, base);
+        e->pxl = (u8 *)malloc((size_t)PW * PH);
+        for (int Y = 0; Y < PH; Y++) for (int X = 0; X < PW; X++) {
+            size_t k = (size_t)Y * PW + X; u8 b = base[(Y / K) * e->sw + X / K];
+            e->pxl[k] = px[k] != b ? px[k] : 0;
+        }
+        free(txt); free(base);
+    }
     {   /* debug: BRIG_HD_GLYPHDIR: each glyph cell and its HD version (PGM) */
         const char *dir = getenv("BRIG_HD_GLYPHDIR");
         if (dir && e->kind != 3) {   /* (sheets and rows too; labels: BRIG_HD_LABELDIR) */
@@ -2578,6 +2594,10 @@ float ht_lay_rise(void) {
     if (!e || e->kind >= 3 || !e->f || e->f->gbase <= 0 || e->f->base[0] <= 0) return 0;
     return e->f->gbase - e->f->base[0];
 }
+/* ht_letters(1): ht_lookup gives a plate label's letters alone ("LV." without its plate: drawn over the
+ * plate's HD picture), and nothing for anything else */
+static int s_letters;
+void ht_letters(int on) { s_letters = on; }
 int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[4]) {
     (void)clut;
     s_lk = NULL;
@@ -2631,7 +2651,7 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
         if (e->px && e->ver != ent_ver(e) && TRACE) rt_log("[ht] redraw %016llx (font settled)", (unsigned long long)e->img);
         if (!ent_make(e)) {
             e->fail_K = s_K; e->fail_ver = ent_ver(e);
-            free(e->px); e->px = NULL;   /* (an older version would not match its font any more) */
+            free(e->px); e->px = NULL; free(e->pxl); e->pxl = NULL;   /* (an older version would not match its font any more) */
             return 0;
         }
     }
@@ -2639,7 +2659,21 @@ int ht_lookup(u32 tp, u32 clut, int umin, int vmin, int umax, int vmax, u32 out[
     if (!ensure_atlas()) return 0;
     if (e->gen != s_gen) {
         if (!atlas_alloc(e->sw * e->K, e->sh * e->K, &e->ax, &e->ay)) return 0;
-        e->gen = s_gen; atlas_upload(e); s_loads++;
+        e->gen = s_gen; atlas_upload_px(e, e->ax, e->ay, e->px); s_loads++;
+    }
+    if (s_letters) {   /* ht_letters: a plate's letters alone */
+        if (e->kind != 3 || !e->pxl) return 0;
+        if (e->genl != s_gen) {
+            if (!atlas_alloc(e->sw * e->K, e->sh * e->K, &e->axl, &e->ayl)) return 0;
+            if (e->gen != s_gen) return 0;   /* (the atlas was emptied for it: the plate's place went too) */
+            e->genl = s_gen; atlas_upload_px(e, e->axl, e->ayl, e->pxl);
+        }
+        out[0] = (u32)e->axl | ((u32)e->ayl << 16);
+        out[1] = (u32)e->K;
+        out[2] = ((u32)(ou + e->sx) & 0xFFFF) | ((u32)(ov + e->sy) << 16);
+        out[3] = (u32)e->sw | ((u32)e->sh << 16);
+        s_lk = NULL;
+        return 1;
     }
     out[0] = (u32)e->ax | ((u32)e->ay << 16);
     out[1] = (u32)e->K;
@@ -2705,7 +2739,7 @@ void ht_set_font(int family) {
     }
     for (int i = 0; i < NGF; i++) if (s_gf[i].w && seeded(&s_gf[i])) seed_learn(&s_gf[i]);
     for (int i = 0; i < NGF; i++) if (s_gf[i].w) font_publish(&s_gf[i]);
-    for (int i = 0; i < s_all_n; i++) { Ent *e = s_all[i]; free(e->px); e->px = NULL; e->fail_K = 0; e->fail_ver = 0; }
+    for (int i = 0; i < s_all_n; i++) { Ent *e = s_all[i]; free(e->px); e->px = NULL; free(e->pxl); e->pxl = NULL; e->fail_K = 0; e->fail_ver = 0; }
     atlas_clear();
 }
 void ht_set_scale(int scale) {

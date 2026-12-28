@@ -97,6 +97,8 @@ static const struct { const char *file; int num, x, y, w, h, pnum, prow, pcol; c
     { "STAY", 0, 216, 48, 13, 77, 1, 0, 0, "grsk" },
     { "STAY", 0, 392, 144, 8, 8, 0, 2, 0, "circle-a" }, { "STAY", 0, 408, 144, 8, 8, 0, 2, 0, "circle-b" },
     { "STAY", 1, 0, 56, 256, 12, 1, 12, 0, "runes-big-1" }, { "STAY", 1, 0, 72, 128, 12, 1, 12, 0, "runes-big-2" },
+    /* the "LV." plate (ORDER panel, battle bar, deploy list): the plate alone, its HD label "LV." drawn over it */
+    { "STAY", 0, 304, 40, 32, 8, 0, 7, 0, "lv-plate" },
 };
 #define NPARTS (int)(sizeof PARTS / sizeof PARTS[0])
 

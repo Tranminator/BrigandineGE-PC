@@ -30,7 +30,10 @@ UPM, CAP = 1000, 700          # units per em, cap height
 UP = 3                        # trace at 3x the sheet
 SB = 0.56                     # side bearing of a flat side (H, I), in regular stems; less as the side opens (T, L, A)
 SB_OPEN = 0.6                 # how much of a side's mean depth comes off it
-BOLD_STEM = 1.45              # bold stem / regular stem
+BOLD_STEM = 1.45              # bold stem / regular stem (the regular sheet's)
+REG_STEM = 0.88               # regular stem / the regular sheet's: HD text squeezes the letters to the game's cells
+                              # and keeps their stems, and rounds the weight up; drawn at the sheet's weight they
+                              # came out 13% bolder than the sheet (stem / cap 0.181 in "Knight" for its 0.160)
 XH_ASC = 0.72                 # x-height / ascender height ('d'): HD text sizes letters by their ascenders, so a
                               # small x-height draws all lowercase small (the sheets: 0.65; Inter 0.72)
 XH_WIDE = 0.4                 # lowercase made this much of the x-height's gain wider (keeps them round)
@@ -87,9 +90,10 @@ def trace(gray, grow_px, tmp):
     """gray 0..1 (a glyph's crop) -> potrace's path data and the bitmap height (UP x)"""
     im = Image.fromarray((gray * 255).astype(np.uint8)).resize((gray.shape[1] * UP, gray.shape[0] * UP), Image.BICUBIC)
     b = np.asarray(im) > 127
-    if grow_px > 0:
-        r = grow_px * UP; yy, xx = np.mgrid[-int(r) - 1:int(r) + 2, -int(r) - 1:int(r) + 2]
-        b = ndimage.binary_dilation(b, structure=(xx * xx + yy * yy) <= r * r)
+    if grow_px:
+        r = abs(grow_px) * UP; yy, xx = np.mgrid[-int(r) - 1:int(r) + 2, -int(r) - 1:int(r) + 2]
+        disk = (xx * xx + yy * yy) <= r * r
+        b = ndimage.binary_dilation(b, structure=disk) if grow_px > 0 else ndimage.binary_erosion(b, structure=disk)
     pbm = os.path.join(tmp, "g.pbm"); svg = os.path.join(tmp, "g.svg")
     Image.fromarray(~b).convert("1").save(pbm)    # (PBM: 1 = black = ink; PIL's "1" saves 0 as black)
     subprocess.run(["potrace", "-s", "-u", "10", "-t", "4", "-a", "1.0", "-O", "0.4", "-o", svg, pbm], check=True)
@@ -115,10 +119,12 @@ def build(sheet, bold, ref_stem_units=None):
         elif r[4] == "stem": scales[k] = CAP / cap_px * stem_cap / stem_of(rows[k][1])
         else: scales[k] = scales[k - 1]
     stem_units = stem_cap * CAP / cap_px
-    grow = 0.0
+    grow = 0.0   # (sheet px each side; < 0: thinned)
     if bold and ref_stem_units:
         grow = max(0.0, (BOLD_STEM * ref_stem_units - stem_units) / 2 / (CAP / cap_px))
-        stem_units += 2 * grow * CAP / cap_px
+    elif not bold:
+        grow = (REG_STEM - 1) * stem_units / 2 / (CAP / cap_px)
+    stem_units += 2 * grow * CAP / cap_px
     # the growth pressed back in height: flat bottoms on the baseline, capitals CAP tall (grown, the bold
     # stood 0.045 em taller than the regular and 0.02 below the line; HD text measures letters by the bold,
     # so the regular labels came out a pixel short: "ATTACK", "Hex", "SKILL" on the status screen)
@@ -130,7 +136,7 @@ def build(sheet, bold, ref_stem_units=None):
         for k, (gs, m) in enumerate(rows):
             sc, base = scales[k], base_caps[k]
             for g in gs:
-                pad = int(grow) + 3
+                pad = int(max(grow, 0)) + 3
                 y0, y1, x0, x1 = g["y0"] - pad, g["y1"] + pad, g["x0"] - pad, g["x1"] + pad
                 sel = np.isin(g["lb"][y0 - g["top"]:y1 - g["top"], x0:x1], g["ids"])
                 sel = ndimage.binary_dilation(sel, iterations=2)          # (keep the antialiased edge)
@@ -236,6 +242,7 @@ def main():
     if len(sys.argv) < 3: sys.exit(__doc__)
     outdir = sys.argv[3] if len(sys.argv) > 3 else os.path.join(os.path.dirname(__file__), "..", "assets", "fonts")
     reg, stem_r = build(sys.argv[1], False)
+    stem_r /= REG_STEM   # (the sheet's: the bold's weight and both fonts' side bearings go by it)
     raise_xheight(reg)
     make_font(reg, stem_r, "Regular", os.path.join(outdir, "BGFantasy-Regular.ttf"))
     bol, stem_b = build(sys.argv[2], True, stem_r)
